@@ -113,35 +113,234 @@ export function formatDescription(studentId: string | null | undefined, descript
   return `[student_id:${(studentId || "").trim()}] ${(description || "").trim()}`;
 }
 
-export function formatInIST(dateInput: string | Date | null | undefined, formatStr?: string): string {
-  if (!dateInput) return "";
+export const IST_TIMEZONE = 'Asia/Kolkata';
+export const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
+export interface ZonedDateTimeParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  monthShort: string;
+  monthLong: string;
+  weekdayShort: string;
+  weekdayLong: string;
+  hour12: string;
+  minuteStr: string;
+  dayPeriod: string;
+  dateKey: string;
+  timeHHMM: string;
+}
+
+export function getDateTimePartsInZone(
+  dateInput: string | Date = new Date(),
+  timeZone?: string
+): ZonedDateTimeParts | null {
   const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
-  if (isNaN(date.getTime())) return "";
-  
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
+  if (isNaN(date.getTime())) return null;
+
+  const opts24: Intl.DateTimeFormatOptions = {
+    ...(timeZone ? { timeZone } : {}),
     year: 'numeric',
-    month: 'short',
+    month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23'
+  };
+  const optsDisplay: Intl.DateTimeFormatOptions = {
+    ...(timeZone ? { timeZone } : {}),
+    month: 'short',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
     hour12: true
-  });
-  
-  const parts = formatter.formatToParts(date);
-  const partMap = Object.fromEntries(parts.map(p => [p.type, p.value]));
-  
-  const month = partMap.month || "";
-  const day = partMap.day || "";
-  const hour = partMap.hour || "";
-  const minute = partMap.minute || "";
-  const dayPeriod = (partMap.dayPeriod || "").toLowerCase();
-  
-  if (formatStr === 'hh:mm a') {
-    return `${hour}:${minute} ${dayPeriod}`;
+  };
+  const optsLong: Intl.DateTimeFormatOptions = {
+    ...(timeZone ? { timeZone } : {}),
+    month: 'long',
+    weekday: 'long'
+  };
+
+  const p24 = Object.fromEntries(new Intl.DateTimeFormat('en-US', opts24).formatToParts(date).map(p => [p.type, p.value]));
+  const pDisp = Object.fromEntries(new Intl.DateTimeFormat('en-US', optsDisplay).formatToParts(date).map(p => [p.type, p.value]));
+  const pLong = Object.fromEntries(new Intl.DateTimeFormat('en-US', optsLong).formatToParts(date).map(p => [p.type, p.value]));
+
+  const year = Number(p24.year);
+  const month = Number(p24.month);
+  const day = Number(p24.day);
+  const hour = (Number(p24.hour) || 0) % 24;
+  const minute = Number(p24.minute) || 0;
+  const dateKey = `${p24.year}-${p24.month}-${p24.day}`;
+  const timeHHMM = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    monthShort: pDisp.month || "",
+    monthLong: pLong.month || pDisp.month || "",
+    weekdayShort: pDisp.weekday || "",
+    weekdayLong: pLong.weekday || pDisp.weekday || "",
+    hour12: pDisp.hour || "12",
+    minuteStr: pDisp.minute || String(minute).padStart(2, '0'),
+    dayPeriod: (pDisp.dayPeriod || "").toUpperCase(),
+    dateKey,
+    timeHHMM
+  };
+}
+
+export function getIstDateTimeParts(dateInput: string | Date = new Date()): ZonedDateTimeParts {
+  return (
+    getDateTimePartsInZone(dateInput, IST_TIMEZONE) || {
+      year: 1970,
+      month: 1,
+      day: 1,
+      hour: 0,
+      minute: 0,
+      monthShort: "Jan",
+      monthLong: "January",
+      weekdayShort: "Thu",
+      weekdayLong: "Thursday",
+      hour12: "12",
+      minuteStr: "00",
+      dayPeriod: "AM",
+      dateKey: "",
+      timeHHMM: "00:00"
+    }
+  );
+}
+
+/**
+ * Exact UTC boundaries for a calendar month in IST (1st 00:00:00.000 IST to next 1st 00:00:00.000 IST).
+ */
+export function getIstMonthUtcBounds(year: number, month: number): { startUtcIso: string; endUtcIso: string } {
+  const startUtcMs = Date.UTC(year, month - 1, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
+  const endUtcMs = Date.UTC(year, month, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
+  return {
+    startUtcIso: new Date(startUtcMs).toISOString(),
+    endUtcIso: new Date(endUtcMs).toISOString()
+  };
+}
+
+/**
+ * Parse a YYYY-MM-DD date and HH:mm[:ss] wall time explicitly in IST (+05:30) and return a UTC ISO string.
+ */
+export function parseIstDateTimeToUtcIso(dateStr: string, timeStr: string = "00:00"): string {
+  const cleanDate = (dateStr || "").trim();
+  const rawParts = (timeStr || "00:00").trim().split(':');
+  const hh = (rawParts[0] || "00").padStart(2, '0');
+  const mm = (rawParts[1] || "00").padStart(2, '0');
+  const ss = (rawParts[2] || "00").padStart(2, '0');
+  const d = new Date(`${cleanDate}T${hh}:${mm}:${ss}+05:30`);
+  if (isNaN(d.getTime())) return "";
+  return d.toISOString();
+}
+
+/**
+ * Format an ISO/Date value as YYYY-MM-DDTHH:mm in IST for datetime-local inputs.
+ */
+export function toIstDateTimeLocalInput(dateInput: string | Date): string {
+  const parts = getDateTimePartsInZone(dateInput, IST_TIMEZONE);
+  if (!parts || !parts.dateKey) return "";
+  return `${parts.dateKey}T${parts.timeHHMM}`;
+}
+
+export function formatDateTimeInZone(
+  dateInput: string | Date | null | undefined,
+  formatStr: string = 'MMM dd, hh:mm a',
+  timeZone: string | undefined = IST_TIMEZONE
+): string {
+  if (!dateInput) return "";
+  const p = getDateTimePartsInZone(dateInput, timeZone);
+  if (!p) return "";
+  const dayPadded = String(p.day).padStart(2, '0');
+  const time12 = `${p.hour12}:${p.minuteStr} ${p.dayPeriod}`;
+
+  switch (formatStr) {
+    case 'hh:mm a':
+      return time12;
+    case 'MMM dd':
+      return `${p.monthShort} ${dayPadded}`;
+    case 'MMM dd, yyyy':
+    case 'PPP':
+      return `${p.monthShort} ${dayPadded}, ${p.year}`;
+    case 'EEE, MMM dd':
+      return `${p.weekdayShort}, ${p.monthShort} ${dayPadded}`;
+    case 'EEEE, MMM dd':
+      return `${p.weekdayLong}, ${p.monthShort} ${dayPadded}`;
+    case 'd MMM, EEE':
+      return `${p.day} ${p.monthShort}, ${p.weekdayShort}`;
+    case 'MMM yyyy':
+      return `${p.monthShort} ${p.year}`;
+    case 'MMMM yyyy':
+      return `${p.monthLong} ${p.year}`;
+    case 'MMM dd, yyyy hh:mm a':
+      return `${p.monthShort} ${dayPadded}, ${p.year} ${time12}`;
+    case 'MMM dd, hh:mm a':
+    default:
+      return `${p.monthShort} ${dayPadded}, ${time12}`;
   }
-  
-  return `${month} ${day}, ${hour}:${minute} ${dayPeriod}`;
+}
+
+export function formatInIST(dateInput: string | Date | null | undefined, formatStr?: string): string {
+  if (!dateInput) return "";
+  if (formatStr && formatStr !== 'hh:mm a') {
+    return formatDateTimeInZone(dateInput, formatStr, IST_TIMEZONE);
+  }
+  const p = getDateTimePartsInZone(dateInput, IST_TIMEZONE);
+  if (!p) return "";
+  const dayPadded = String(p.day).padStart(2, '0');
+  const timeLower = `${p.hour12}:${p.minuteStr} ${p.dayPeriod.toLowerCase()}`;
+  if (formatStr === 'hh:mm a') return timeLower;
+  return `${p.monthShort} ${dayPadded}, ${timeLower}`;
+}
+
+export function isViewerInIst(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta') return true;
+  } catch {
+    // Fallback to offset check
+  }
+  return new Date().getTimezoneOffset() === -330;
+}
+
+/**
+ * Option 2 display formatter for student/parent views:
+ * - In India (IST): renders canonical IST time/date.
+ * - Outside India (e.g. USA): renders browser local time/date alongside the IST reference.
+ */
+export function formatStudentDisplayDateTime(
+  dateInput: string | Date | null | undefined,
+  showDualTimezone: boolean,
+  formatStr: 'hh:mm a' | 'MMM dd' | 'MMM dd, hh:mm a' | 'MMM dd, yyyy' = 'hh:mm a',
+  viewerTimeZone?: string
+): string {
+  if (!dateInput) return "";
+  const istLabel = formatDateTimeInZone(dateInput, formatStr, IST_TIMEZONE);
+  if (!showDualTimezone) return istLabel;
+
+  const localParts = getDateTimePartsInZone(dateInput, viewerTimeZone);
+  const istParts = getDateTimePartsInZone(dateInput, IST_TIMEZONE);
+  if (!localParts || !istParts) return istLabel;
+
+  const localLabel = formatDateTimeInZone(dateInput, formatStr, viewerTimeZone);
+  const sameDay = localParts.dateKey === istParts.dateKey;
+
+  if (formatStr === 'hh:mm a') {
+    const localDate = formatDateTimeInZone(dateInput, 'MMM dd', viewerTimeZone);
+    const istDate = formatDateTimeInZone(dateInput, 'MMM dd', IST_TIMEZONE);
+    return sameDay
+      ? `${localLabel} (${istLabel} IST)`
+      : `${localLabel}, ${localDate} (${istLabel} IST, ${istDate})`;
+  }
+
+  return `${localLabel} (${istLabel} IST)`;
 }
 
 export function isSubjectMatch(classTitle: string, subjectName: string): boolean {
@@ -179,19 +378,7 @@ export function isSubjectMatch(classTitle: string, subjectName: string): boolean
 }
 
 export function getLocalDateKey(dateInput: string | Date): string {
-    const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
-    if (isNaN(d.getTime())) return "";
-    
-    const formatter = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    });
-    
-    const parts = formatter.formatToParts(d);
-    const partMap = Object.fromEntries(parts.map(p => [p.type, p.value]));
-    return `${partMap.year}-${partMap.month}-${partMap.day}`;
+    return getDateTimePartsInZone(dateInput, IST_TIMEZONE)?.dateKey || "";
 }
 
 const registerCollator = new Intl.Collator(undefined, {

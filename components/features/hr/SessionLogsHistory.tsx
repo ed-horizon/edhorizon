@@ -7,11 +7,10 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Search, Calendar, User, Clock, Star, MessageSquare, Edit3, Sparkles, Check, X, BookOpen, Upload } from "lucide-react"
-import { format } from "date-fns"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog"
 import { adminEditAttendance } from "@/app/(dashboard)/attendance/actions"
 import { toast } from "sonner"
-import { cn, formatClassTitle } from "@/lib/utils"
+import { cn, formatClassTitle, formatDateTimeInZone, getLocalDateKey } from "@/lib/utils"
 import { AssignHomeworkDialog, UploadMaterialDialog } from "@/components/features/teacher/StudentActionDialogs"
 
 interface CompletedClass {
@@ -192,14 +191,14 @@ function ViewLogDetailsDialog({ classItem }: ViewLogDetailsDialogProps) {
                                 <span className="block text-[9px] uppercase font-black text-muted-foreground tracking-widest">Scheduled Date</span>
                                 <span className="text-xs font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
                                     <Calendar size={12} className="text-indigo-500" />
-                                    {format(new Date(classItem.scheduled_at), 'PPP')}
+                                    {formatDateTimeInZone(classItem.scheduled_at, 'PPP')}
                                 </span>
                             </div>
                             <div>
                                 <span className="block text-[9px] uppercase font-black text-muted-foreground tracking-widest">Time & Duration</span>
                                 <span className="text-xs font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
                                     <Clock size={12} className="text-indigo-500" />
-                                    {format(new Date(classItem.scheduled_at), 'hh:mm a')} ({classItem.duration_hours}h)
+                                    {formatDateTimeInZone(classItem.scheduled_at, 'hh:mm a')} ({classItem.duration_hours}h)
                                 </span>
                             </div>
                         </div>
@@ -236,7 +235,7 @@ function ViewLogDetailsDialog({ classItem }: ViewLogDetailsDialogProps) {
                                 <span className="block text-[8px] uppercase font-black text-muted-foreground/60 tracking-wider">Logged Check-in Time</span>
                                 <span className="font-semibold text-foreground mt-0.5 block">
                                     {classItem.tutor_joined_at ? (
-                                        format(new Date(classItem.tutor_joined_at), 'hh:mm a')
+                                        formatDateTimeInZone(classItem.tutor_joined_at, 'hh:mm a')
                                     ) : (
                                         <span className="text-rose-500 italic">No check-in recorded</span>
                                     )}
@@ -353,15 +352,9 @@ export function SessionLogsHistory({ completedClasses }: SessionLogsHistoryProps
 
         let matchesDate = true
         if (startDate || endDate) {
-            const classTime = new Date(c.scheduled_at).getTime()
-            if (startDate) {
-                const start = new Date(startDate + "T00:00:00").getTime()
-                if (classTime < start) matchesDate = false
-            }
-            if (endDate) {
-                const end = new Date(endDate + "T23:59:59").getTime()
-                if (classTime > end) matchesDate = false
-            }
+            const classDateKey = getLocalDateKey(c.scheduled_at)
+            if (startDate && classDateKey < startDate) matchesDate = false
+            if (endDate && classDateKey > endDate) matchesDate = false
         }
 
         return matchesQuery && matchesTeacher && matchesDate
@@ -493,11 +486,11 @@ export function SessionLogsHistory({ completedClasses }: SessionLogsHistoryProps
                                                 <div className="flex flex-col text-[10px] text-muted-foreground font-semibold">
                                                     <span className="flex items-center gap-1">
                                                         <Calendar size={10} className="text-indigo-500" />
-                                                        {format(new Date(item.scheduled_at), 'MMM dd, yyyy')}
+                                                        {formatDateTimeInZone(item.scheduled_at, 'MMM dd, yyyy')}
                                                     </span>
                                                     <span className="flex items-center gap-1 mt-0.5 font-normal">
                                                         <Clock size={10} className="text-indigo-500" />
-                                                        {format(new Date(item.scheduled_at), 'hh:mm a')} ({item.duration_hours}h)
+                                                        {formatDateTimeInZone(item.scheduled_at, 'hh:mm a')} ({item.duration_hours}h)
                                                     </span>
                                                 </div>
                                             </TableCell>

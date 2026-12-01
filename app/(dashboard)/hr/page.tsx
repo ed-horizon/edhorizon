@@ -1,6 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Users, CreditCard, Clock, AlertTriangle, ShieldAlert, Award, FileText, CheckCircle2, UsersRound } from "lucide-react";
-import { format } from "date-fns";
 import { createClient } from "@/lib/supabase/server";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +8,7 @@ import { getPendingClassVerifications, getAllCompletedClassLogs } from "@/app/(d
 import { DashboardActions } from "@/components/features/hr/DashboardActions";
 import { SessionLogsHistory } from "@/components/features/hr/SessionLogsHistory";
 import Link from "next/link";
-import { cn, formatInIST } from "@/lib/utils";
+import { cn, formatInIST, formatDateTimeInZone, getIstDateTimeParts } from "@/lib/utils";
 import { CreateLiveClassDialog } from "@/components/features/teacher/CreateLiveClassDialog";
 import { ManageSchedulesDialog } from "@/components/features/teacher/ManageSchedulesDialog";
 import { PostClassLogModal } from "@/components/features/teacher/PostClassLogModal";
@@ -53,10 +52,9 @@ export default async function HRDashboard() {
         })
         .slice(0, 4);
 
-    // 2. Fetch total payroll for current month
+    // 2. Fetch total payroll for current IST month
     const now = new Date();
-    const currentMonth = now.getMonth() + 1;
-    const currentYear = now.getFullYear();
+    const { month: currentMonth, year: currentYear } = getIstDateTimeParts(now);
 
     const { data: activeRun } = await supabase
         .from('payroll_runs')
@@ -150,7 +148,7 @@ export default async function HRDashboard() {
             reason: l.reason || 'Personal reasons',
             days: `${diffDays} day${diffDays > 1 ? 's' : ''}`,
             status: l.status,
-            date: format(new Date(l.created_at || new Date()), 'MMM dd')
+            date: formatDateTimeInZone(l.created_at || new Date(), 'MMM dd')
         };
     });
 
@@ -282,7 +280,7 @@ export default async function HRDashboard() {
                     </CardHeader>
                     <CardContent>
                         <div className="text-4xl font-bold tracking-tighter italic">₹{currentPayrollTotal.toLocaleString()}</div>
-                        <div className="text-sm font-bold opacity-80 mt-1">{format(now, 'MMM yyyy')}</div>
+                        <div className="text-sm font-bold opacity-80 mt-1">{formatDateTimeInZone(now, 'MMM yyyy')}</div>
                         <div className="mt-4 flex items-center gap-2 text-xs font-bold bg-white/20 px-3 py-1.5 rounded-full w-fit uppercase tracking-tighter">
                             <Clock size={14} />
                             <span>{activeRun?.status === 'paid' ? 'Finalized' : 'Processing Draft'}</span>

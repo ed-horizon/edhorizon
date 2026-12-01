@@ -13,8 +13,7 @@ import {
     Video, Clock, User, BookOpen, AlertCircle, FileText, CheckCircle2, 
     Award, Upload, Palmtree, Trash2, Search, ShieldAlert, Sparkles, XCircle
 } from "lucide-react"
-import { formatTime12Hour, ensureAbsoluteUrl, formatClassTitle } from "@/lib/utils"
-import { format } from "date-fns"
+import { ensureAbsoluteUrl, formatClassTitle, getIstDateTimeParts, formatDateTimeInZone, parseIstDateTimeToUtcIso, toIstDateTimeLocalInput, isViewerInIst, formatStudentDisplayDateTime } from "@/lib/utils"
 import { 
     getClassLogsForMonth, 
     modifyClassLog, 
@@ -47,17 +46,24 @@ export function ClassLogsCalendarClient({
     allTeachers, 
     allStudents 
 }: ClassLogsCalendarClientProps) {
-    const now = new Date()
-    const [year, setYear] = useState(now.getFullYear())
-    const [month, setMonth] = useState(now.getMonth() + 1) // 1-indexed (Jan = 1)
+    const [istToday] = useState(() => getIstDateTimeParts())
+    const [year, setYear] = useState(istToday.year)
+    const [month, setMonth] = useState(istToday.month) // 1-indexed (Jan = 1)
     const [classes, setClasses] = useState<any[]>([])
     const [holidays, setHolidays] = useState<AcademyHoliday[]>([])
     const [deletedClasses, setDeletedClasses] = useState<DeletedClassRecord[]>([])
     const [rejectedClasses, setRejectedClasses] = useState<RejectedClassRecord[]>([])
     const [isLoading, setIsLoading] = useState(true)
+    const [showDualTimezone, setShowDualTimezone] = useState(false)
 
     const canModify = ["hr", "super_admin", "admin", "operations"].includes(currentUserProfile.role)
     const [activeViewTab, setActiveViewTab] = useState<'calendar' | 'rejected' | 'deleted'>('calendar')
+
+    useEffect(() => {
+        if (['student', 'parent'].includes(currentUserProfile.role)) {
+            setShowDualTimezone(!isViewerInIst())
+        }
+    }, [currentUserProfile.role])
 
     // Admin filters
     const [selectedTeacherId, setSelectedTeacherId] = useState<string>("all")
@@ -66,7 +72,7 @@ export function ClassLogsCalendarClient({
     const [showLateJoiningsOnly, setShowLateJoiningsOnly] = useState(false)
 
     // Selected Date Details
-    const [selectedDate, setSelectedDate] = useState<Date | null>(now)
+    const [selectedDate, setSelectedDate] = useState<Date | null>(() => new Date(istToday.year, istToday.month - 1, istToday.day))
     
     // Edit Modal State
     const [isEditModalOpen, setIsEditModalOpen] = useState(false)
@@ -197,13 +203,12 @@ export function ClassLogsCalendarClient({
     const daysInMonth = new Date(year, month, 0).getDate()
     const firstDayOfWeek = new Date(year, month - 1, 1).getDay() // 0 = Sun
     
-    // Group classes by day (1 to daysInMonth) using local date of scheduled_at
+    // Group classes by day (1 to daysInMonth) strictly in IST (Asia/Kolkata)
     const classesByDay: { [key: number]: any[] } = {}
     filteredClasses.forEach(c => {
-        const d = new Date(c.scheduled_at)
-        // Check if class belongs to this month and year in local time
-        if (d.getFullYear() === year && (d.getMonth() + 1) === month) {
-            const dayNum = d.getDate()
+        const p = getIstDateTimeParts(c.scheduled_at)
+        if (p.year === year && p.month === month) {
+            const dayNum = p.day
             if (!classesByDay[dayNum]) classesByDay[dayNum] = []
             classesByDay[dayNum].push(c)
         }
@@ -229,11 +234,8 @@ export function ClassLogsCalendarClient({
         setEditingClass(cls)
         setFormStatus(cls.status)
         
-        // Convert ISO scheduled_at to local datetime-local format
-        const dateObj = new Date(cls.scheduled_at)
-        const offset = dateObj.getTimezoneOffset()
-        const localDate = new Date(dateObj.getTime() - (offset * 60 * 1000))
-        setFormScheduledAt(localDate.toISOString().slice(0, 16))
+        // Convert scheduled_at to IST datetime-local format
+        setFormScheduledAt(toIstDateTimeLocalInput(cls.scheduled_at))
 
         const attendance = cls.student_attendance?.[0]
         setFormAttendanceStatus(attendance?.status || "")
@@ -252,8 +254,14 @@ export function ClassLogsCalendarClient({
         
         setIsSaving(true)
         try {
-            // Convert local input back to UTC ISO string
-            const utcScheduledAt = new Date(formScheduledAt).toISOString()
+            // Convert IST datetime-local input back to UTC ISO string
+            const [editDate, editTime] = formScheduledAt.split('T')
+            const utcScheduledAt = parseIstDateTimeToUtcIso(editDate, editTime || "00:00")
+            if (!utcScheduledAt) {
+                toast.error("Invalid scheduled date/time")
+                setIsSaving(false)
+                return
+            }
 
             const res = await modifyClassLog(
                 editingClass.id,
@@ -503,7 +511,7 @@ export function ClassLogsCalendarClient({
                                     const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
                                     const holiday = holidaysByDateStr.get(dateKey)
                                     const isSelected = selectedDate && selectedDate.getDate() === day && selectedDate.getMonth() === (month - 1)
-                                    const isToday = now.getDate() === day && now.getMonth() === (month - 1) && now.getFullYear() === year
+                                    const isToday = istToday.day === day && istToday.month === month && istToday.year === year
                                     const dayClasses = classesByDay[day] || []
                                     const completedCount = dayClasses.filter(c => 
                                         c.status === 'completed' && 
@@ -704,7 +712,7 @@ export function ClassLogsCalendarClient({
                                                         })()}
                                                         <div className="flex items-center gap-2 mt-1.5 text-muted-foreground text-[10px] flex-wrap">
                                                             <Clock size={12} className="text-indigo-500" />
-                                                            <span>{format(new Date(c.scheduled_at), 'hh:mm a')}</span>
+                                                            <span>{formatStudentDisplayDateTime(c.scheduled_at, showDualTimezone, 'hh:mm a')}</span>
                                                             {c.tutor_joined_late && (
                                                                 <Badge className="bg-rose-500/15 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400 border border-rose-500/30 text-[8px] font-black uppercase tracking-widest px-1.5 py-0.2 rounded-full">
                                                                     Tutor Joined Late
@@ -746,7 +754,7 @@ export function ClassLogsCalendarClient({
                                                                 </p>
                                                                 {c.rejected_at && (
                                                                     <span className="text-[9px] text-muted-foreground block font-mono">
-                                                                        Rejected on {format(new Date(c.rejected_at), 'MMM dd, yyyy • hh:mm a')}
+                                                                        Rejected on {formatDateTimeInZone(c.rejected_at, 'MMM dd, yyyy')} • {formatDateTimeInZone(c.rejected_at, 'hh:mm a')}
                                                                     </span>
                                                                 )}
                                                             </div>
@@ -762,7 +770,7 @@ export function ClassLogsCalendarClient({
                                                             {c.teacher?.full_name || 'N/A'}
                                                             {c.tutor_joined_at && (
                                                                 <span className="text-[9px] text-muted-foreground/60 italic ml-1">
-                                                                    (In: {format(new Date(c.tutor_joined_at), 'hh:mm a')})
+                                                                    (In: {formatDateTimeInZone(c.tutor_joined_at, 'hh:mm a')})
                                                                 </span>
                                                             )}
                                                         </span>
@@ -935,7 +943,7 @@ export function ClassLogsCalendarClient({
                                                     {item.title}
                                                 </td>
                                                 <td className="py-3.5 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
-                                                    {format(new Date(item.scheduled_at), 'MMM dd, yyyy • hh:mm a')}
+                                                    {formatDateTimeInZone(item.scheduled_at, 'MMM dd, yyyy')} • {formatDateTimeInZone(item.scheduled_at, 'hh:mm a')}
                                                 </td>
                                                 <td className="py-3.5 px-3 font-medium text-foreground">
                                                     {item.teacher_name || 'N/A'}
@@ -964,7 +972,7 @@ export function ClassLogsCalendarClient({
                                                     </div>
                                                 </td>
                                                 <td className="py-3.5 px-3 font-mono text-[10px] text-muted-foreground whitespace-nowrap">
-                                                    {format(new Date(item.deleted_at), 'MMM dd, yyyy • hh:mm a')}
+                                                    {formatDateTimeInZone(item.deleted_at, 'MMM dd, yyyy')} • {formatDateTimeInZone(item.deleted_at, 'hh:mm a')}
                                                 </td>
                                             </tr>
                                         ))}
@@ -1030,7 +1038,7 @@ export function ClassLogsCalendarClient({
                                                     )}
                                                 </td>
                                                 <td className="py-3.5 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
-                                                    {format(new Date(item.scheduled_at), 'MMM dd, yyyy • hh:mm a')}
+                                                    {formatDateTimeInZone(item.scheduled_at, 'MMM dd, yyyy')} • {formatDateTimeInZone(item.scheduled_at, 'hh:mm a')}
                                                     {item.duration_hours && (
                                                         <span className="block text-[10px] text-muted-foreground/75">
                                                             Duration: {item.duration_hours}h
@@ -1065,7 +1073,7 @@ export function ClassLogsCalendarClient({
                                                 </td>
                                                 <td className="py-3.5 px-3 font-mono text-[10px] text-muted-foreground whitespace-nowrap">
                                                     {item.rejected_at ? (
-                                                        format(new Date(item.rejected_at), 'MMM dd, yyyy • hh:mm a')
+                                                        `${formatDateTimeInZone(item.rejected_at, 'MMM dd, yyyy')} • ${formatDateTimeInZone(item.rejected_at, 'hh:mm a')}`
                                                     ) : (
                                                         <span className="text-muted-foreground/60 italic">—</span>
                                                     )}

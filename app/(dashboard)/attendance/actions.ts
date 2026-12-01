@@ -3,10 +3,10 @@
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
-import { startOfMonth, endOfMonth, isAfter } from "date-fns";
+import { isAfter } from "date-fns";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateNextReceiptNumber } from "@/app/(dashboard)/payments/actions";
-import { getEpochMs } from "@/lib/utils";
+import { getEpochMs, getIstDateTimeParts, getIstMonthUtcBounds, getLocalDateKey } from "@/lib/utils";
 import { filterActiveTutors } from "@/lib/tutor-availability";
 import {
     deleteR2Object,
@@ -567,10 +567,7 @@ export async function createLiveClass(payload: {
             let timeVal = payload.preferred_time;
             if (!timeVal && payload.scheduled_at) {
                 try {
-                    const dateObj = new Date(payload.scheduled_at);
-                    // Convert UTC date to Indian Standard Time (UTC + 5.5 hours) to get the local preferred time
-                    const istDate = new Date(dateObj.getTime() + (5.5 * 60 * 60 * 1000));
-                    timeVal = istDate.toISOString().split('T')[1].substring(0, 5);
+                    timeVal = getIstDateTimeParts(payload.scheduled_at).timeHHMM;
                 } catch (e) {
                     console.error("Failed to parse preferred_time from scheduled_at:", e);
                 }
@@ -1550,12 +1547,17 @@ export async function getTeacherCompletedClasses(teacherId?: string) {
             student_attendance(status, student_id)
         `)
         .eq('teacher_id', targetId)
+        .eq('status', 'completed')
         .order('scheduled_at', { ascending: false })
-        .limit(90);
+        .limit(200);
 
     if (error) throw error;
+
+    const validCompleted = (data || []).filter(
+        c => c.status !== 'rejected' && c.verification_status !== 'rejected'
+    );
     
-    const studentIds = data.map(c => c.student_id).filter(Boolean);
+    const studentIds = Array.from(new Set(validCompleted.map(c => c.student_id).filter(Boolean)));
     if (studentIds.length > 0) {
         const { data: students } = await supabase
             .from('profiles')
@@ -1563,13 +1565,13 @@ export async function getTeacherCompletedClasses(teacherId?: string) {
             .in('id', studentIds);
         
         const studentMap = Object.fromEntries(students?.map(s => [s.id, s]) || []);
-        return data.map(c => ({
+        return validCompleted.map(c => ({
             ...c,
             student: studentMap[c.student_id] || null
         }));
     }
 
-    return data;
+    return validCompleted;
 }
 
 export async function getAllCompletedClassLogs() {
@@ -1710,7 +1712,7 @@ export async function markTeacherAttendance(status: 'present' | 'absent' | 'on_l
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Unauthorized");
 
-    const dateStr = new Date().toISOString().split('T')[0];
+    const dateStr = getIstDateTimeParts().dateKey;
 
     const { error } = await supabase
         .from('teacher_attendance')
@@ -1737,7 +1739,7 @@ export async function getAttendanceToday() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return null;
 
-    const dateStr = new Date().toISOString().split('T')[0];
+    const dateStr = getIstDateTimeParts().dateKey;
 
     const { data, error } = await supabase
         .from('teacher_attendance')
@@ -1905,16 +1907,16 @@ export async function getStudentDashboardData() {
         c.verification_status !== 'rejected'
     );
 
-    // Process classes: today's classes, next upcoming class, other classes
-    const todayStr = new Date().toDateString();
+    // Process classes: today's classes, next upcoming class, other classes (in IST)
+    const todayKey = getIstDateTimeParts().dateKey;
     const now = new Date();
 
-    const todayClasses = activeStudentClasses.filter(c => new Date(c.scheduled_at).toDateString() === todayStr);
+    const todayClasses = activeStudentClasses.filter(c => getLocalDateKey(c.scheduled_at) === todayKey);
     
     // Future classes scheduled after today (or after right now)
     const futureClasses = activeStudentClasses.filter(c => {
         const date = new Date(c.scheduled_at);
-        return date.toDateString() !== todayStr && isAfter(date, now);
+        return getLocalDateKey(c.scheduled_at) !== todayKey && isAfter(date, now);
     });
 
     const upcomingClass = futureClasses.length > 0 ? futureClasses[0] : null;
@@ -2477,10 +2479,8 @@ export async function onboardStudent(payload: {
         return { error: detailsError.message };
     }
 
-    // Generate automatic completed fee receipts for all onboarded subjects with non-zero fees
-    const currentMonth = new Date().getMonth() + 1;
-    const currentYear = new Date().getFullYear();
-    const todayDateStr = new Date().toISOString().split('T')[0];
+    // Generate automatic completed fee receipts for all onboarded subjects with non-zero fees (in IST)
+    const { month: currentMonth, year: currentYear, dateKey: todayDateStr } = getIstDateTimeParts();
 
     // Subject 1
     if (payload.monthlyFee > 0) {
@@ -2792,6 +2792,7 @@ export async function uploadStudentStudyMaterial(title: string, fileUrl: string)
 }
 
 export async function getClassLogsForMonth(year: number, month: number) {
+    noStore();
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return [];
@@ -2804,25 +2805,14 @@ export async function getClassLogsForMonth(year: number, month: number) {
 
     if (!profile) return [];
 
-    // Construct start and end bounds of the month in UTC
-    const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
-    const endDate = new Date(Date.UTC(year, month, 1, 0, 0, 0));
+    // Construct start and end bounds of the month in IST (Asia/Kolkata)
+    const { startUtcIso, endUtcIso } = getIstMonthUtcBounds(year, month);
 
     const isStaffOrAdmin = ["hr", "super_admin", "operations", "admin", "sales_head"].includes(profile.role);
-    let query;
+    const client = isStaffOrAdmin ? createAdminClient() : supabase;
 
-    if (isStaffOrAdmin) {
-        const adminClient = createAdminClient();
-        query = adminClient
-            .from('live_classes')
-            .select(`
-                *,
-                teacher:profiles!teacher_id(id, full_name, email),
-                student:profiles!student_id(id, full_name, email),
-                student_attendance(status, marked_by)
-            `);
-    } else {
-        query = supabase
+    const fetchPage = (from: number, to: number) => {
+        let query = client
             .from('live_classes')
             .select(`
                 *,
@@ -2831,28 +2821,45 @@ export async function getClassLogsForMonth(year: number, month: number) {
                 student_attendance(status, marked_by)
             `);
 
-        if (profile.role === 'teacher') {
-            query = query.eq('teacher_id', user.id);
-        } else if (profile.role === 'student' || profile.role === 'parent') {
-            query = query
-                .eq('student_id', user.id)
-                .neq('status', 'rejected')
-                .neq('verification_status', 'rejected');
+        if (!isStaffOrAdmin) {
+            if (profile.role === 'teacher') {
+                query = query.eq('teacher_id', user.id);
+            } else if (profile.role === 'student' || profile.role === 'parent') {
+                query = query
+                    .eq('student_id', user.id)
+                    .or('verification_status.is.null,verification_status.neq.rejected');
+            }
         }
+
+        return query
+            .gte('scheduled_at', startUtcIso)
+            .lt('scheduled_at', endUtcIso)
+            .order('scheduled_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to);
+    };
+
+    type ClassLogRow = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data']>[number];
+    const PAGE_SIZE = 1000;
+    const allClasses: ClassLogRow[] = [];
+
+    for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+        if (error) {
+            console.error("Error fetching class logs for month:", error);
+            if (from === 0) return [];
+            break;
+        }
+        if (!data || data.length === 0) break;
+        allClasses.push(...data);
+        if (data.length < PAGE_SIZE) break;
     }
 
-    query = query
-        .gte('scheduled_at', startDate.toISOString())
-        .lt('scheduled_at', endDate.toISOString())
-        .order('scheduled_at', { ascending: true });
-
-    const { data: classes, error } = await query;
-    if (error) {
-        console.error("Error fetching class logs for month:", error);
-        return [];
+    if (profile.role === 'student' || profile.role === 'parent') {
+        return allClasses.filter(c => c.status !== 'rejected' && c.verification_status !== 'rejected');
     }
 
-    return classes;
+    return allClasses;
 }
 
 export async function modifyClassLog(
@@ -3095,11 +3102,10 @@ export async function getDeletedClasses(year?: number, month?: number): Promise<
         .select('*');
 
     if (year && month) {
-        const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
-        const endDate = new Date(Date.UTC(year, month, 1, 0, 0, 0));
+        const { startUtcIso, endUtcIso } = getIstMonthUtcBounds(year, month);
         query = query
-            .gte('scheduled_at', startDate.toISOString())
-            .lt('scheduled_at', endDate.toISOString());
+            .gte('scheduled_at', startUtcIso)
+            .lt('scheduled_at', endUtcIso);
     }
 
     const { data, error } = await query.order('deleted_at', { ascending: false });
@@ -3175,11 +3181,10 @@ export async function getRejectedClasses(year?: number, month?: number): Promise
         .or('verification_status.eq.rejected,status.eq.rejected');
 
     if (year && month) {
-        const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
-        const endDate = new Date(Date.UTC(year, month, 1, 0, 0, 0));
+        const { startUtcIso, endUtcIso } = getIstMonthUtcBounds(year, month);
         query = query
-            .gte('scheduled_at', startDate.toISOString())
-            .lt('scheduled_at', endDate.toISOString());
+            .gte('scheduled_at', startUtcIso)
+            .lt('scheduled_at', endUtcIso);
     }
 
     const { data, error } = await query.order('rejected_at', { ascending: false });

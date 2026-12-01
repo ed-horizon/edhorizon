@@ -18,7 +18,7 @@ import {
     Layers, CalendarDays
 } from "lucide-react"
 import { ManageHolidaysDialog } from "@/components/features/holidays/ManageHolidaysDialog"
-import { formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, getEpochMs } from "@/lib/utils"
+import { formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, getEpochMs, getIstDateTimeParts, getLocalDateKey, formatDateTimeInZone } from "@/lib/utils"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -280,13 +280,13 @@ export function TeacherDashboardClient({
         }
     }
 
-    // Filter today's classes vs other classes
-    const todayStr = new Date().toDateString()
+    // Filter today's classes vs other classes strictly in IST
+    const todayKey = getIstDateTimeParts().dateKey
     const now = new Date()
-    const todayClasses = liveClasses.filter(c => new Date(c.scheduled_at).toDateString() === todayStr)
+    const todayClasses = liveClasses.filter(c => getLocalDateKey(c.scheduled_at) === todayKey)
     const otherClasses = liveClasses.filter(c => {
         const classDate = new Date(c.scheduled_at);
-        return classDate > now && classDate.toDateString() !== todayStr;
+        return classDate > now && getLocalDateKey(c.scheduled_at) !== todayKey;
     })
 
     const sevenDaysAgo = new Date()
@@ -335,7 +335,7 @@ export function TeacherDashboardClient({
                                             Student: {c.student?.full_name || 'N/A'}
                                         </p>
                                         <p className="text-[9px] text-muted-foreground/60 mt-1">
-                                            Was scheduled for: {format(new Date(c.scheduled_at), 'MMM dd, hh:mm a')}
+                                            Was scheduled for: {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')}
                                         </p>
                                         {c.cancellation_reason && (
                                             <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 mt-1">
@@ -395,7 +395,7 @@ export function TeacherDashboardClient({
                                             Student: {c.student?.full_name || 'N/A'}
                                         </p>
                                         <p className="text-[9px] text-muted-foreground/60 mt-1">
-                                            {format(new Date(c.scheduled_at), 'MMM dd, hh:mm a')}
+                                            {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')}
                                         </p>
                                     </div>
                                     <PostClassLogModal
@@ -542,7 +542,7 @@ export function TeacherDashboardClient({
                                             <div className="flex items-center gap-3 text-xs font-bold text-muted-foreground bg-background/60 p-2.5 rounded-xl border border-border/30 w-fit">
                                                 <div className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
                                                     <Clock size={13} />
-                                                    <span>{format(new Date(bs.scheduled_at), 'hh:mm a')}</span>
+                                                    <span>{formatDateTimeInZone(bs.scheduled_at, 'hh:mm a')}</span>
                                                 </div>
                                                 <span className="opacity-40">•</span>
                                                 <span>{bs.duration_minutes} mins</span>
@@ -643,7 +643,7 @@ export function TeacherDashboardClient({
                                         <div className="flex items-center gap-4 text-[10px] font-black uppercase tracking-widest text-muted-foreground italic bg-muted/30 p-2.5 rounded-xl w-fit">
                                             <div className="flex items-center gap-1">
                                                 <Clock size={12} className="text-indigo-500" />
-                                                <span>{format(new Date(c.scheduled_at), 'hh:mm a')}</span>
+                                                <span>{formatDateTimeInZone(c.scheduled_at, 'hh:mm a')}</span>
                                             </div>
                                         </div>
 
@@ -785,7 +785,7 @@ export function TeacherDashboardClient({
                                                 );
                                             })()}
                                             <p className="text-[10px] text-muted-foreground italic mt-0.5">
-                                                {format(new Date(c.scheduled_at), 'EEE, MMM dd')} • {format(new Date(c.scheduled_at), 'hh:mm a')}
+                                                {formatDateTimeInZone(c.scheduled_at, 'EEE, MMM dd')} • {formatDateTimeInZone(c.scheduled_at, 'hh:mm a')}
                                             </p>
                                         </div>
                                         <div className="flex items-center gap-2">
@@ -1160,7 +1160,7 @@ export function TeacherDashboardClient({
                                                                                          );
                                                                                      })()}
                                                                                      <span className="text-[10px] text-muted-foreground">
-                                                                                         {format(new Date(cls.scheduled_at), 'MMM dd, yyyy')}
+                                                                                         {formatDateTimeInZone(cls.scheduled_at, 'MMM dd, yyyy')}
                                                                                      </span>
                                                                                 </div>
                                                                                 <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] border-t border-border/10 pt-2">
