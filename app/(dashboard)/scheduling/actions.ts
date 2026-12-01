@@ -5,6 +5,7 @@ import { revalidatePath, unstable_noStore as noStore } from "next/cache"
 import { addDays, format, isAfter, parseISO, startOfDay, endOfDay } from "date-fns"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { canManageSchedule, SCHEDULE_MANAGER_ROLES } from "@/lib/schedule-authorization"
+import { getIstDateTimeParts, getLocalDateKey, parseIstDateTimeToUtcIso } from "@/lib/utils"
 
 interface SchedulePayload {
     student_id: string;
@@ -90,16 +91,10 @@ function computeDatesForPattern(
             if (!specificTime) {
                 specificTime = "00:00:00";
             }
-            const parts = specificTime.split(':');
-            let normalizedTime = specificTime;
-            if (parts.length === 2) {
-                normalizedTime = `${specificTime}:00`;
-            } else if (parts.length === 1) {
-                normalizedTime = `${specificTime}:00:00`;
+            const utcIso = parseIstDateTimeToUtcIso(dateStr, specificTime || "00:00:00");
+            if (utcIso) {
+                dates.push(utcIso);
             }
-            const localUtcDate = new Date(`${dateStr}T${normalizedTime}Z`)
-            const utcDate = new Date(localUtcDate.getTime() + clientOffsetMinutes * 60 * 1000)
-            dates.push(utcDate.toISOString())
         }
         current = addDays(current, 1)
     }
@@ -107,14 +102,12 @@ function computeDatesForPattern(
     return dates
 }
 
-function limitDatesByMonthlyMax(dates: string[], maxPerMonth: number, clientOffsetMinutes = 0) {
+function limitDatesByMonthlyMax(dates: string[], maxPerMonth: number, _clientOffsetMinutes = 0) {
     if (maxPerMonth <= 0) return dates;
     const counts = new Map<string, number>();
     return dates.filter((date) => {
-        // Dates are stored in UTC; derive the bucket in the schedule creator's local time.
-        const month = new Date(new Date(date).getTime() - clientOffsetMinutes * 60 * 1000)
-            .toISOString()
-            .slice(0, 7);
+        // Bucket strictly by IST calendar month (YYYY-MM).
+        const month = getLocalDateKey(date).slice(0, 7);
         const count = counts.get(month) || 0;
         if (count >= maxPerMonth) return false;
         counts.set(month, count + 1);
@@ -418,7 +411,7 @@ export async function updateClassSchedule(scheduleId: string, payload: Partial<S
         // 3. Regenerate future live_classes based on the new pattern
         // The effective start date for new calculations is Tomorrow (or Today if safe)
         const computedDates = computeDatesForPattern(
-            new Date(), // Start from right now
+            parseISO(getIstDateTimeParts().dateKey), // Start from today's IST date
             parseISO(updatedSchedule.end_date),
             updatedSchedule.pattern_days,
             updatedSchedule.time_of_day,

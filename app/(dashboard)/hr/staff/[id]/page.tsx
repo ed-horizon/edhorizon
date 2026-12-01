@@ -5,10 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Mail, Calendar, CreditCard, Users, Briefcase, IndianRupee, Clock, Phone } from "lucide-react";
 import Link from "next/link";
-import { format } from "date-fns";
 import { HRTeacherAttendanceSheet } from "@/components/features/hr/HRTeacherAttendanceSheet";
 import { getTeacherCompletedClasses } from "@/app/(dashboard)/attendance/actions";
-import { getRoleDisplayName } from "@/lib/utils";
+import { getRoleDisplayName, getIstDateTimeParts, getIstMonthUtcBounds, formatDateTimeInZone, IST_TIMEZONE } from "@/lib/utils";
 
 export default async function StaffProfilePage(props: { params: Promise<{ id: string }> }) {
     const params = await props.params;
@@ -74,10 +73,8 @@ export default async function StaffProfilePage(props: { params: Promise<{ id: st
         });
     }
 
-    // Fetch current month's payroll info
-    const now = new Date();
-    const currentMonth = now.getMonth() + 1;
-    const currentYear = now.getFullYear();
+    // Fetch current month's payroll info in IST
+    const { month: currentMonth, year: currentYear } = getIstDateTimeParts();
 
     const { data: activeRun } = await supabase
         .from('payroll_runs')
@@ -102,13 +99,14 @@ export default async function StaffProfilePage(props: { params: Promise<{ id: st
 
     let currentMonthLateCount = 0;
     if (profile.role === 'teacher') {
-        const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        const { startUtcIso: startOfCurrentMonth, endUtcIso: startOfNextMonth } = getIstMonthUtcBounds(currentYear, currentMonth);
         const { count } = await supabase
             .from('live_classes')
             .select('*', { count: 'exact', head: true })
             .eq('teacher_id', id)
             .eq('tutor_joined_late', true)
-            .gte('scheduled_at', startOfCurrentMonth);
+            .gte('scheduled_at', startOfCurrentMonth)
+            .lt('scheduled_at', startOfNextMonth);
         currentMonthLateCount = count || 0;
     }
 
@@ -162,7 +160,7 @@ export default async function StaffProfilePage(props: { params: Promise<{ id: st
                             </div>
                             <div className="flex items-center gap-3 text-sm">
                                 <Calendar size={16} className="text-indigo-200" />
-                                <span className="opacity-90">Joined {format(joiningDate, 'PP')}</span>
+                                <span className="opacity-90">Joined {formatDateTimeInZone(joiningDate, 'MMM dd, yyyy', IST_TIMEZONE)}</span>
                             </div>
                             {staff_details?.employee_id && (
                                 <div className="flex items-center gap-3 text-sm">
@@ -233,7 +231,7 @@ export default async function StaffProfilePage(props: { params: Promise<{ id: st
                                         ₹{currentAccruedSalary.toLocaleString()}
                                     </div>
                                     <div className="text-xs text-muted-foreground font-medium mt-1 uppercase tracking-wider">
-                                        {format(now, 'MMMM yyyy')} run
+                                        {formatDateTimeInZone(new Date(), 'MMMM yyyy', IST_TIMEZONE)} run
                                     </div>
                                 </div>
                                 <div className="bg-muted/30 rounded-3xl p-6 border border-border/50 hover:border-rose-500/30 transition-colors">
@@ -244,7 +242,7 @@ export default async function StaffProfilePage(props: { params: Promise<{ id: st
                                         {currentMonthLateCount}
                                     </div>
                                     <div className="text-xs text-muted-foreground font-medium mt-1 uppercase tracking-wider">
-                                        {format(now, 'MMMM yyyy')}
+                                        {formatDateTimeInZone(new Date(), 'MMMM yyyy', IST_TIMEZONE)}
                                     </div>
                                 </div>
                             </div>

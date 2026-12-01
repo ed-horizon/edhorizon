@@ -19,9 +19,8 @@ import {
     Search, GraduationCap, DollarSign, UserCheck, Loader2, ExternalLink, Check, X,
     BookOpen, Upload, FileText, Trash2, AlertTriangle
 } from "lucide-react";
-import { cn, formatClassTitle, parseStudentIdAndMobile, formatInIST, isSubjectMatch } from "@/lib/utils";
+import { cn, formatClassTitle, parseStudentIdAndMobile, formatInIST, isSubjectMatch, getIstDateTimeParts, getLocalDateKey } from "@/lib/utils";
 import { toast } from "sonner";
-import { format } from "date-fns";
 import { assignTutorToStudent, cancelLiveClass, deleteClassLogOrSession, getClassesForStudent } from "@/app/(dashboard)/attendance/actions";
 import { createClient } from "@/lib/supabase/client";
 import { CreateLiveClassDialog } from "@/components/features/teacher/CreateLiveClassDialog";
@@ -224,11 +223,11 @@ export function StudentClassMonitor({ students: initialStudents, teachers, onRef
             return isSubjectMatch(c.title || "", sch.title || sch.subject || "");
         });
 
-        const start = new Date((sch.start_date || "") + "T00:00:00");
-        const end = new Date((sch.end_date || "") + "T23:59:59");
+        const startKey = sch.start_date || "";
+        const endKey = sch.end_date || "";
         const inCycleClasses = classesForSch.filter(c => {
-            const d = new Date(c.scheduled_at);
-            return d >= start && d <= end;
+            const dKey = getLocalDateKey(c.scheduled_at);
+            return dKey >= startKey && dKey <= endKey;
         });
 
         const schedCount = inCycleClasses.filter(c => c.status === 'scheduled').length;
@@ -287,14 +286,14 @@ export function StudentClassMonitor({ students: initialStudents, teachers, onRef
 
                         let filteredStudentClasses = rawStudentClasses;
                         const rawSchedules = student.active_schedules || (student.active_schedule ? [student.active_schedule] : []);
-                        const oneMonthAgo = new Date();
-                        oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
-                        oneMonthAgo.setHours(0, 0, 0, 0);
+                        const istNow = getIstDateTimeParts();
+                        const prevYear = istNow.month === 1 ? istNow.year - 1 : istNow.year;
+                        const prevMonth = istNow.month === 1 ? 12 : istNow.month - 1;
+                        const oneMonthAgoKey = `${prevYear}-${String(prevMonth).padStart(2, '0')}-${String(istNow.day).padStart(2, '0')}`;
 
                         const studentSchedules = rawSchedules.filter(sch => {
                             if (!sch.end_date) return true;
-                            const endDate = new Date(sch.end_date + "T23:59:59");
-                            return endDate >= oneMonthAgo;
+                            return sch.end_date >= oneMonthAgoKey;
                         });
                         const hasActiveSchedules = studentSchedules.length > 0;
                         if (hasActiveSchedules) {
@@ -302,22 +301,18 @@ export function StudentClassMonitor({ students: initialStudents, teachers, onRef
                                 const { isCompensation } = formatClassTitle(c.title);
                                 if (isCompensation) return true;
 
-                                const d = new Date(c.scheduled_at);
+                                const dKey = getLocalDateKey(c.scheduled_at);
                                 return studentSchedules.some(sch => {
-                                    const start = new Date((sch.start_date || "") + "T00:00:00");
-                                    const end = new Date((sch.end_date || "") + "T23:59:59");
-                                    return d >= start && d <= end;
+                                    return dKey >= (sch.start_date || "") && dKey <= (sch.end_date || "");
                                 });
                             });
                         } else {
-                            const currentMonth = new Date().getMonth();
-                            const currentYear = new Date().getFullYear();
+                            const currMonthPrefix = `${istNow.year}-${String(istNow.month).padStart(2, '0')}`;
                             filteredStudentClasses = rawStudentClasses.filter(c => {
                                 const { isCompensation } = formatClassTitle(c.title);
                                 if (isCompensation) return true;
 
-                                const d = new Date(c.scheduled_at);
-                                return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+                                return getLocalDateKey(c.scheduled_at).startsWith(currMonthPrefix);
                             });
                         }
 

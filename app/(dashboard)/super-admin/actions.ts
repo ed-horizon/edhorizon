@@ -3,11 +3,13 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { unstable_noStore as noStore, revalidatePath } from "next/cache";
+import { getIstDateTimeParts, getIstMonthUtcBounds } from "@/lib/utils";
 
 export async function getSuperAdminAnalytics() {
     noStore();
     const supabase = await createClient();
     const now = new Date();
+    const { year: currentYearNum, month: currentMonthNum, dateKey: istTodayKey } = getIstDateTimeParts(now);
 
     // 1. Total Active Students
     const { count: totalActiveStudents } = await supabase
@@ -15,9 +17,11 @@ export async function getSuperAdminAnalytics() {
         .select('*', { count: 'exact', head: true })
         .eq('status', 'active');
 
-    // 3. New Admissions This Month
-    const firstDayThisMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-    const firstDayLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
+    // 3. New Admissions This Month (IST month boundaries)
+    const { startUtcIso: firstDayThisMonth } = getIstMonthUtcBounds(currentYearNum, currentMonthNum);
+    const prevMonthYear = currentMonthNum === 1 ? currentYearNum - 1 : currentYearNum;
+    const prevMonthNum = currentMonthNum === 1 ? 12 : currentMonthNum - 1;
+    const { startUtcIso: firstDayLastMonth } = getIstMonthUtcBounds(prevMonthYear, prevMonthNum);
 
     // 2. Total Leads Count (Filtered to current month)
     const { count: totalLeads } = await supabase
@@ -38,9 +42,7 @@ export async function getSuperAdminAnalytics() {
         .gte('created_at', firstDayLastMonth)
         .lt('created_at', firstDayThisMonth);
 
-    // 4. Financial Metrics (Current Month's Revenue Collected & Pending Payments)
-    const currentMonthNum = now.getMonth() + 1;
-    const currentYearNum = now.getFullYear();
+    // 4. Financial Metrics (Current IST Month's Revenue Collected & Pending Payments)
 
     // Sum completed payments for the current month
     const { data: monthCompletedPayments } = await supabase
@@ -74,7 +76,7 @@ export async function getSuperAdminAnalytics() {
     const totalSalaries = staffSalaries?.reduce((acc, curr) => acc + (Number(curr.basic_salary) || 0), 0) || 0;
 
     // Expenses: Overhead (Marketing, Tech)
-    const currentMonthStr = now.toISOString().split('T')[0].substring(0, 7) + '-01';
+    const currentMonthStr = istTodayKey.substring(0, 7) + '-01';
     const { data: overhead } = await supabase
         .from('financial_overhead')
         .select('amount')
@@ -126,15 +128,13 @@ export async function getSuperAdminAnalytics() {
             finalRating = 4.6;
         }
 
-        const currentMonth = now.getMonth();
-        const currentYear = now.getFullYear();
         const completedClassesInMonth = teacherClasses.filter(c => {
             if (c.status !== 'completed') return false;
             const att = Array.isArray(c.student_attendance) ? c.student_attendance[0] : c.student_attendance;
             if (att?.status === 'absent') return false;
             if (!c.scheduled_at) return false;
-            const d = new Date(c.scheduled_at);
-            return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+            const parts = getIstDateTimeParts(c.scheduled_at);
+            return parts.month === currentMonthNum && parts.year === currentYearNum;
         });
 
         return {
@@ -351,9 +351,8 @@ export async function getMonthlyReportData(year: number, month: number) {
     noStore();
     const supabase = createAdminClient();
 
-    // 1. Calculate canonical UTC boundaries for that month
-    const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0)).toISOString();
-    const endDate = new Date(Date.UTC(year, month, 1, 0, 0, 0, 0)).toISOString();
+    // 1. Calculate canonical IST boundaries for that month
+    const { startUtcIso: startDate, endUtcIso: endDate } = getIstMonthUtcBounds(year, month);
 
     // 2. Fetch Admissions count for this month
     const { count: admissionsCount } = await supabase
@@ -427,7 +426,7 @@ export async function getMonthlyReportData(year: number, month: number) {
     }));
 
     let pendingDuesTotal = 0;
-    const endOfMonthDate = new Date(Date.UTC(year, month, 1, 0, 0, 0, 0));
+    const endOfMonthDate = new Date(endDate);
 
     (activeStudentsData || []).forEach((s: any) => {
         // If student already paid or has a pending payment submission, skip adding duplicate fee due

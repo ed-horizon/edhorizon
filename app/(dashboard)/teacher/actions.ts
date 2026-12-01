@@ -4,6 +4,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
 import { redirect } from "next/navigation";
+import { getIstDateTimeParts, getIstMonthUtcBounds } from "@/lib/utils";
 
 export async function getTeacherCapsules() {
     noStore();
@@ -90,47 +91,30 @@ export async function getTeacherStats() {
         .select('*', { count: 'exact', head: true })
         .eq('author_id', user.id);
 
-    const now = new Date();
-    const startOfCurrentMonth = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0)).toISOString();
-    const startOfNextMonth = new Date(Date.UTC(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, 0)).toISOString();
+    const { year: istYear, month: istMonth } = getIstDateTimeParts();
+    const { startUtcIso: startOfCurrentMonth, endUtcIso: startOfNextMonth } = getIstMonthUtcBounds(istYear, istMonth);
 
-    // 3. Completed teaching hours in current month (strictly excludes rejected and Student No Show / absent sessions)
+    // 3 & 4. Completed teaching hours and count in current IST month
+    // (Include pending/verified/NULL verification_status; exclude rejected and Student No Show / absent)
     const { data: classData } = await supabase
         .from('live_classes')
-        .select('duration_hours, status, verification_status, student_attendance(status)')
+        .select('id, duration_hours, status, verification_status, student_attendance(status)')
         .eq('teacher_id', user.id)
         .eq('status', 'completed')
-        .neq('verification_status', 'rejected')
         .gte('scheduled_at', startOfCurrentMonth)
         .lt('scheduled_at', startOfNextMonth);
 
-    const validClassesForHours = (classData || []).filter((c: any) => {
+    const validCompletedClasses = (classData || []).filter((c: any) => {
         if (c.status === 'rejected' || c.verification_status === 'rejected') return false;
         const att = Array.isArray(c.student_attendance) ? c.student_attendance[0] : c.student_attendance;
         // Exclude Student No Show (absent)
         return att?.status !== 'absent';
     });
 
-    const totalHours = validClassesForHours.reduce((acc, curr) => acc + Number(curr.duration_hours || 0), 0) || 0;
+    const totalHours = validCompletedClasses.reduce((acc, curr) => acc + Number(curr.duration_hours || 0), 0) || 0;
+    const monthlyClassCount = validCompletedClasses.length;
 
-    // 4. Completed classes in current month (strictly excludes rejected and Student No Show / absent sessions)
-    const { data: monthlyClassesData } = await supabase
-        .from('live_classes')
-        .select('id, status, verification_status, student_attendance(status)')
-        .eq('teacher_id', user.id)
-        .eq('status', 'completed')
-        .neq('verification_status', 'rejected')
-        .gte('scheduled_at', startOfCurrentMonth)
-        .lt('scheduled_at', startOfNextMonth);
-
-    const monthlyClassCount = (monthlyClassesData || []).filter((c: any) => {
-        if (c.status === 'rejected' || c.verification_status === 'rejected') return false;
-        const att = Array.isArray(c.student_attendance) ? c.student_attendance[0] : c.student_attendance;
-        // Exclude Student No Show (absent)
-        return att?.status !== 'absent';
-    }).length;
-
-    // 5. Late Joinings in current month
+    // 5. Late Joinings in current IST month
     const { count: monthlyLateJoiningCount } = await supabase
         .from('live_classes')
         .select('*', { count: 'exact', head: true })
