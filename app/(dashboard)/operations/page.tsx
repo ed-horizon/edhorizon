@@ -11,7 +11,7 @@ import {
     Activity, Video, Users, AlertCircle, CheckCircle, 
     Clock, MessageSquare, ClipboardList, HelpCircle, Share2, Plus, LogOut, Check, CreditCard, Loader2, Key, CalendarRange
 } from "lucide-react";
-import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts } from "@/lib/utils";
+import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts, formatDateTimeInZone, getIstDateTimeParts } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { 
@@ -27,7 +27,6 @@ import { SessionLogsHistory } from "@/components/features/hr/SessionLogsHistory"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
-import { getLocalDateKey } from "@/lib/date-keys";
 
 type LiveClass = Awaited<ReturnType<typeof getLiveClasses>>[number];
 type Lead = Awaited<ReturnType<typeof getLeads>>[number];
@@ -491,7 +490,7 @@ export default function OperationsDashboard() {
         return elapsed > 5 * 60 * 1000 && elapsed < 24 * 60 * 60 * 1000 && !c.tutor_joined_at;
     });
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getIstDateTimeParts().dateKey;
     const activeTeacherLeaves = leaveRequests.filter(leave => {
         return leave.status === 'approved' && 
                leave.student?.role === 'teacher' && 
@@ -657,7 +656,7 @@ export default function OperationsDashboard() {
                                                                     <span className="underline">{c.teacher?.full_name || 'N/A'}</span> has NOT joined class!
                                                                 </p>
                                                                 <p className="text-[10px] text-rose-700/80 dark:text-rose-400 mt-0.5">
-                                                                    Student: {c.student?.full_name || 'Student'} • Scheduled: {format(new Date(c.scheduled_at), 'hh:mm a')} ({format(new Date(c.scheduled_at), 'MMM dd')})
+                                                                    Student: {c.student?.full_name || 'Student'} • Scheduled: {formatDateTimeInZone(c.scheduled_at, 'hh:mm a')} ({formatDateTimeInZone(c.scheduled_at, 'MMM dd')})
                                                                 </p>
                                                             </div>
                                                             <a href={ensureAbsoluteUrl(c.meeting_link)} target="_blank" rel="noopener noreferrer">
@@ -691,8 +690,7 @@ export default function OperationsDashboard() {
                                                         let lastPaidText = "No previous payment record";
                                                         if (lastPayment) {
                                                             try {
-                                                                const payDate = new Date(lastPayment.receipt_date || lastPayment.created_at);
-                                                                const formattedDate = format(payDate, "MMM dd, yyyy");
+                                                                const formattedDate = formatDateTimeInZone(lastPayment.receipt_date || lastPayment.created_at, "MMM dd, yyyy");
                                                                 lastPaidText = `Last Paid: ${formattedDate} (₹${lastPayment.amount} for ${lastPayment.billing_month}/${lastPayment.billing_year})`;
                                                             } catch (e) {
                                                                 lastPaidText = `Last Paid: ₹${lastPayment.amount} (${lastPayment.billing_month}/${lastPayment.billing_year})`;

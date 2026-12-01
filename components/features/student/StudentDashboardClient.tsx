@@ -14,15 +14,14 @@ import {
     ListTodo, ClipboardCheck, Activity, AlertCircle, Loader2, Palmtree
 } from "lucide-react"
 import { ManageHolidaysDialog } from "@/components/features/holidays/ManageHolidaysDialog"
-import { isSameDay, format, isAfter } from "date-fns"
-import { cn, formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, isSubjectMatch } from "@/lib/utils"
+import { format, isAfter } from "date-fns"
+import { cn, formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, isSubjectMatch, getLocalDateKey, getIstDateTimeParts, formatDateTimeInZone, isViewerInIst, formatStudentDisplayDateTime } from "@/lib/utils"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { submitHomework, requestReschedule, applyForLeave, logStudentJoinClass, submitCompletedWorksheet, uploadStudentStudyMaterial } from "@/app/(dashboard)/attendance/actions"
 import { createPaymentRecord } from "@/app/(dashboard)/payments/actions"
 import { deleteUploadedR2File, uploadFileDirectToR2 } from "@/lib/r2-upload-client"
 import { toast } from "sonner"
 import { ClassLogsCalendarClient } from "@/components/features/class-logs/ClassLogsCalendarClient"
-import { getLocalDateKey } from "@/lib/date-keys"
 import StudentBatchClassesCard from "@/components/features/student/StudentBatchClassesCard"
 
 interface LiveClass {
@@ -284,8 +283,10 @@ export function StudentDashboardClient({
     const [currentMonthDate, setCurrentMonthDate] = useState(new Date())
     const [selectedDate, setSelectedDate] = useState<Date>(new Date())
     const [dismissedCancelledIds, setDismissedCancelledIds] = useState<string[]>([])
+    const [showDualTimezone, setShowDualTimezone] = useState(false)
 
     useEffect(() => {
+        setShowDualTimezone(!isViewerInIst())
         try {
             const saved = localStorage.getItem("student_dismissed_cancelled_classes")
             if (saved) {
@@ -309,8 +310,8 @@ export function StudentDashboardClient({
         })
     }
 
-    const currentMonth = new Date().getMonth()
-    const currentYear = new Date().getFullYear()
+    const { year: currentYear, month: istMonthNum } = getIstDateTimeParts()
+    const currentMonth = istMonthNum - 1
 
     // Calculate completed classes for each active subject based on its own specific schedule/billing cycle
     const subjectCompletions = activeSubjects.map(sub => {
@@ -384,9 +385,12 @@ export function StudentDashboardClient({
     const showOneRemainingReminder = isAnySubjectOneRemaining;
 
     const todayStr = new Date().toDateString()
-    const clientTodayClasses = allCalendarClasses.filter(c => 
-        new Date(c.scheduled_at).toDateString() === todayStr && c.status !== 'completed'
-    )
+    const clientTodayClasses = allCalendarClasses.filter(c => {
+        if (c.status === 'completed') return false
+        return showDualTimezone
+            ? new Date(c.scheduled_at).toDateString() === todayStr
+            : getLocalDateKey(c.scheduled_at) === getIstDateTimeParts().dateKey
+    })
 
     // Payment States
     const [payments, setPayments] = useState<Payment[]>(initialPayments)
@@ -853,7 +857,7 @@ export function StudentDashboardClient({
                                             Tutor: {c.teacher?.full_name || 'N/A'}
                                         </p>
                                         <p className="text-[9px] text-muted-foreground/60 mt-1">
-                                            Scheduled was: {format(new Date(c.scheduled_at), 'MMM dd, hh:mm a')}
+                                            Scheduled was: {formatStudentDisplayDateTime(c.scheduled_at, showDualTimezone, 'MMM dd, hh:mm a')}
                                         </p>
                                         {c.cancellation_reason && (
                                             <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 mt-1">
@@ -936,7 +940,7 @@ export function StudentDashboardClient({
                                 <CardDescription className="text-xs">Your classroom portal link is ready below.</CardDescription>
                             </div>
                             <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-950/50 px-2.5 py-1 rounded-full">
-                                {format(new Date(), 'EEEE, MMM dd')}
+                                {showDualTimezone ? format(new Date(), 'EEEE, MMM dd') : formatDateTimeInZone(new Date(), 'EEEE, MMM dd')}
                             </span>
                         </CardHeader>
                         <CardContent className="p-6">
@@ -975,7 +979,7 @@ export function StudentDashboardClient({
                                                     </div>
                                                     <div className="flex items-center gap-2 text-xs text-muted-foreground font-semibold">
                                                         <Clock size={14} className="text-indigo-500" />
-                                                        <span>Class Time: {format(new Date(c.scheduled_at), 'hh:mm a')}</span>
+                                                        <span>Class Time: {formatStudentDisplayDateTime(c.scheduled_at, showDualTimezone, 'hh:mm a')}</span>
                                                     </div>
                                                 </div>
 
@@ -1492,7 +1496,7 @@ export function StudentDashboardClient({
                                                              })()}
                                                          </div>
                                                         <p className="text-indigo-600 dark:text-indigo-400 font-bold text-[11px] mt-0.5">
-                                                            Proposed: {format(new Date(req.requested_date + 'T00:00:00'), 'MMM dd, yyyy')} @ {formatTime12Hour(req.requested_time)}
+                                                            Proposed: {format(new Date(req.requested_date + 'T00:00:00'), 'MMM dd, yyyy')} @ {formatTime12Hour(req.requested_time)} IST
                                                         </p>
                                                     </div>
                                                     <Badge className={cn("text-[9px] font-black uppercase tracking-widest px-2 py-0.5 border-none rounded-full",
@@ -1551,8 +1555,17 @@ export function StudentDashboardClient({
                                             <p className="text-[10px] text-muted-foreground mt-0.5">Tutor: {c.teacher?.full_name}</p>
                                         </div>
                                         <div className="text-right shrink-0">
-                                            <span className="block text-[10px] font-bold text-indigo-600">{format(new Date(c.scheduled_at), 'MMM dd')}</span>
-                                            <span className="block text-[9px] text-muted-foreground/60 mt-0.5">{format(new Date(c.scheduled_at), 'hh:mm a')}</span>
+                                            {showDualTimezone ? (
+                                                <>
+                                                    <span className="block text-[10px] font-bold text-indigo-600">{format(new Date(c.scheduled_at), 'MMM dd')}</span>
+                                                    <span className="block text-[9px] text-muted-foreground/80 mt-0.5">{formatStudentDisplayDateTime(c.scheduled_at, true, 'hh:mm a')}</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <span className="block text-[10px] font-bold text-indigo-600">{formatDateTimeInZone(c.scheduled_at, 'MMM dd')}</span>
+                                                    <span className="block text-[9px] text-muted-foreground/60 mt-0.5">{formatDateTimeInZone(c.scheduled_at, 'hh:mm a')}</span>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
                                 ))
