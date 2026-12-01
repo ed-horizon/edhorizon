@@ -11,7 +11,7 @@ import {
     Activity, Video, Users, AlertCircle, CheckCircle, 
     Clock, MessageSquare, ClipboardList, HelpCircle, Share2, Plus, LogOut, Check, CreditCard, Loader2, Key, CalendarRange
 } from "lucide-react";
-import { cn, formatTime12Hour, ensureAbsoluteUrl, isSubjectMatch } from "@/lib/utils";
+import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { 
@@ -499,138 +499,12 @@ export default function OperationsDashboard() {
                todayStr <= leave.end_date;
     });
 
-    const currentMonth = new Date().getMonth();
-    const currentYear = new Date().getFullYear();
-    const feeReminderAlerts = students.map(student => {
-        // Build active subjects list for this student
-        const activeSubjects: { name: string; classesPerMonth: number; fee: number }[] = [];
-        const details = student.details;
-        if (details) {
-            activeSubjects.push({
-                name: details.subject_name_1 || "Maths",
-                classesPerMonth: Number(details.classes_per_month) || 12,
-                fee: Number(details.monthly_fee) || Number(student.monthly_fee) || 4500
-            });
-            if (details.subject_name_2 && Number(details.classes_per_month_2) > 0) {
-                activeSubjects.push({
-                    name: details.subject_name_2,
-                    classesPerMonth: Number(details.classes_per_month_2),
-                    fee: Number((details as any).monthly_fee_2) || 0
-                });
-            }
-            if (details.subject_name_3 && Number(details.classes_per_month_3) > 0) {
-                activeSubjects.push({
-                    name: details.subject_name_3,
-                    classesPerMonth: Number(details.classes_per_month_3),
-                    fee: Number((details as any).monthly_fee_3) || 0
-                });
-            }
-            if (details.subject_name_4 && Number(details.classes_per_month_4) > 0) {
-                activeSubjects.push({
-                    name: details.subject_name_4,
-                    classesPerMonth: Number(details.classes_per_month_4),
-                    fee: Number((details as any).monthly_fee_4) || 0
-                });
-            }
-            if (details.subject_name_5 && Number(details.classes_per_month_5) > 0) {
-                activeSubjects.push({
-                    name: details.subject_name_5,
-                    classesPerMonth: Number(details.classes_per_month_5),
-                    fee: Number((details as any).monthly_fee_5) || 0
-                });
-            }
-        } else {
-            activeSubjects.push({
-                name: "Maths",
-                classesPerMonth: Number(student.classes_per_month) || 12,
-                fee: Number(student.monthly_fee) || 4500
-            });
-        }
-
-        const studentPayments = completedPayments.filter(p => p.student_id === student.id);
-        const studentClasses = student.classes || [];
-
-        const alertingSubjects: {
-            name: string;
-            completed: number;
-            limit: number;
-            isLimitReached: boolean;
-            isNearLimit: boolean;
-            totalPaidClasses: number;
-            paymentsCount: number;
-            cycleKey: string;
-            subFee: number;
-        }[] = [];
-
-        for (const sub of activeSubjects) {
-            if (sub.classesPerMonth <= 0) continue;
-
-            const matchingSchedule = (student.active_schedules || []).find(sch =>
-                isSubjectMatch(sch.title || sch.subject || "", sub.name)
-            ) || (activeSubjects.length === 1 ? student.active_schedule : null);
-
-            // Filter completed classes for this subject
-            const completedClassesForSub = studentClasses.filter((c: any) => {
-                if (c.status !== 'completed') return false;
-                if (isSubjectMatch(c.title || "", sub.name)) return true;
-                if (c.schedule_id && matchingSchedule && c.schedule_id === matchingSchedule.id) {
-                    const isOtherSub = activeSubjects.some(o => o.name !== sub.name && isSubjectMatch(c.title || "", o.name));
-                    return !isOtherSub;
-                }
-                return activeSubjects.length === 1;
-            });
-
-            // Filter payments for this subject
-            const subjectPayments = studentPayments.filter(p => {
-                if (!p.subject_name) return true;
-                return isSubjectMatch(p.subject_name, sub.name) || activeSubjects.length === 1;
-            });
-
-            const paymentsCount = subjectPayments.length;
-            const totalPaidClasses = paymentsCount * sub.classesPerMonth;
-            const totalCompleted = completedClassesForSub.length;
-
-            const cycleKey = `${student.id}-${sub.name}-${totalPaidClasses}`;
-            if (dismissedAlerts.includes(cycleKey)) continue;
-
-            let isLimitReached = false;
-            let isNearLimit = false;
-
-            if (totalPaidClasses === 0) {
-                if (totalCompleted >= 1) isLimitReached = true;
-            } else {
-                if (totalCompleted >= totalPaidClasses) {
-                    isLimitReached = true;
-                } else if (totalCompleted >= totalPaidClasses - 1) {
-                    isNearLimit = true;
-                }
-            }
-
-            if (isLimitReached || isNearLimit) {
-                const cycleNumber = Math.max(1, paymentsCount);
-                const cycleCompleted = totalPaidClasses === 0
-                    ? totalCompleted
-                    : (totalCompleted - (cycleNumber - 1) * sub.classesPerMonth);
-
-                alertingSubjects.push({
-                    name: sub.name,
-                    completed: Math.max(1, cycleCompleted),
-                    limit: sub.classesPerMonth,
-                    isLimitReached,
-                    isNearLimit,
-                    totalPaidClasses,
-                    paymentsCount,
-                    cycleKey,
-                    subFee: sub.fee
-                });
-            }
-        }
-
-        return {
+    const feeReminderAlerts = students
+        .map(student => ({
             student,
-            alertingSubjects
-        };
-    }).filter(item => item.alertingSubjects.length > 0);
+            alertingSubjects: computeStudentFeeAlerts(student, completedPayments, dismissedAlerts)
+        }))
+        .filter(item => item.alertingSubjects.length > 0);
 
     return (
         <div className="space-y-8 max-w-[1600px] mx-auto animate-in fade-in duration-700 text-left">
