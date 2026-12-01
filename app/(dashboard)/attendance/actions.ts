@@ -1573,6 +1573,7 @@ export async function getTeacherCompletedClasses(teacherId?: string) {
 }
 
 export async function getAllCompletedClassLogs() {
+    noStore();
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return [];
@@ -1584,49 +1585,75 @@ export async function getAllCompletedClassLogs() {
         .single();
     const currentUserRole = profile?.role || 'student';
 
-    const { data, error } = await supabase
-        .from('live_classes')
-        .select(`
-            *,
-            teacher:profiles!teacher_id(
-                full_name, 
-                email,
-                staff_details (status)
-            ),
-            course:courses(title),
-            student_attendance(status, student_id)
-        `)
-        .eq('status', 'completed')
-        .order('scheduled_at', { ascending: false });
+    const fetchPage = (from: number, to: number) =>
+        supabase
+            .from('live_classes')
+            .select(`
+                *,
+                teacher:profiles!teacher_id(
+                    full_name, 
+                    email,
+                    staff_details (status)
+                ),
+                course:courses(title),
+                student_attendance(status, student_id)
+            `)
+            .eq('status', 'completed')
+            .order('scheduled_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(from, to);
 
-    if (error) {
-        console.error("Error fetching all completed class logs:", error);
-        return [];
+    type CompletedLogRow = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data']>[number];
+    const PAGE_SIZE = 1000;
+    const allCompletedRows: CompletedLogRow[] = [];
+
+    for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+        if (error) {
+            console.error("Error fetching all completed class logs:", error);
+            if (from === 0) return [];
+            break;
+        }
+        if (!data || data.length === 0) break;
+        allCompletedRows.push(...data);
+        if (data.length < PAGE_SIZE) break;
     }
 
-    const filtered = (data || []).filter(c => {
+    const filtered = allCompletedRows.filter(c => {
+        if ((c as { verification_status?: string | null }).verification_status === 'rejected') return false;
         if (currentUserRole === 'super_admin') return true;
         const teacherDetails = Array.isArray(c.teacher?.staff_details) ? c.teacher?.staff_details[0] : c.teacher?.staff_details;
         return teacherDetails?.status !== 'locked';
     });
 
-    // Fetch students manually
-    const studentIds = filtered.map(c => c.student_id).filter(Boolean);
+    // Fetch students manually (deduplicated & chunked to stay well under PostgREST URL limits)
+    const studentIds = Array.from(new Set(filtered.map(c => c.student_id).filter((id): id is string => Boolean(id))));
     if (studentIds.length > 0) {
-        const { data: students } = await supabase
-            .from('profiles')
-            .select(`
-                id, 
-                full_name, 
-                email,
-                student_details!student_details_id_fkey(status)
-            `)
-            .in('id', studentIds);
-        
-        const studentMap = Object.fromEntries(students?.map(s => [s.id, s]) || []);
+        const fetchStudentsChunk = (chunk: string[]) =>
+            supabase
+                .from('profiles')
+                .select(`
+                    id, 
+                    full_name, 
+                    email,
+                    student_details!student_details_id_fkey(status)
+                `)
+                .in('id', chunk);
+
+        type StudentRow = NonNullable<Awaited<ReturnType<typeof fetchStudentsChunk>>['data']>[number];
+        const studentMap: Record<string, StudentRow> = {};
+        const CHUNK_SIZE = 200;
+
+        for (let i = 0; i < studentIds.length; i += CHUNK_SIZE) {
+            const { data: students } = await fetchStudentsChunk(studentIds.slice(i, i + CHUNK_SIZE));
+            for (const s of students || []) {
+                studentMap[s.id] = s;
+            }
+        }
+
         return filtered.map(c => ({
             ...c,
-            student: studentMap[c.student_id] || null
+            student: c.student_id ? (studentMap[c.student_id] || null) : null
         })).filter(c => {
             const studentDetails = Array.isArray(c.student?.student_details)
                 ? c.student?.student_details[0]

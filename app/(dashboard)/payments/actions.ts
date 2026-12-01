@@ -486,16 +486,30 @@ export async function getLastCompletedPayments() {
     }
 
     const supabase = await createClient();
-    const { data, error } = await supabase
-        .from('payments')
-        .select('student_id, amount, billing_month, billing_year, payment_method, created_at, receipt_date, subject_name')
-        .eq('status', 'completed')
-        .order('created_at', { ascending: false });
+    const fetchPage = (from: number, to: number) =>
+        supabase
+            .from('payments')
+            .select('student_id, amount, billing_month, billing_year, payment_method, created_at, receipt_date, subject_name')
+            .eq('status', 'completed')
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(from, to);
 
-    if (error) {
-        console.error("Error fetching last completed payments:", error);
-        return [];
+    type PaymentRow = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data']>[number];
+    const PAGE_SIZE = 1000;
+    const allPayments: PaymentRow[] = [];
+
+    for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+        if (error) {
+            console.error("Error fetching last completed payments:", error);
+            if (from === 0) return [];
+            break;
+        }
+        if (!data || data.length === 0) break;
+        allPayments.push(...data);
+        if (data.length < PAGE_SIZE) break;
     }
 
-    return data || [];
+    return allPayments;
 }
