@@ -12,6 +12,7 @@ import {
     Clock, MessageSquare, ClipboardList, HelpCircle, Share2, Plus, LogOut, Check, CreditCard, Loader2, Key, CalendarRange
 } from "lucide-react";
 import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts, formatDateTimeInZone, getIstDateTimeParts } from "@/lib/utils";
+import { parseReceiptDateYearMonth } from "@/lib/payment-date";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { 
@@ -61,16 +62,26 @@ export default function OperationsDashboard() {
     const [userName, setUserName] = useState("Operations");
 
     // Manual Payment States
+    const initialIstPayment = getIstDateTimeParts();
     const [showManualPayment, setShowManualPayment] = useState(false);
     const [manualStudentId, setManualStudentId] = useState("");
     const [manualAmount, setManualAmount] = useState("");
-    const [manualMonth, setManualMonth] = useState(new Date().getMonth() + 1);
-    const [manualYear, setManualYear] = useState(new Date().getFullYear());
+    const [manualMonth, setManualMonth] = useState(initialIstPayment.month);
+    const [manualYear, setManualYear] = useState(initialIstPayment.year);
     const [manualMethod, setManualMethod] = useState<'bank_transfer' | 'cash' | 'other'>('bank_transfer');
     const [manualTxnId, setManualTxnId] = useState("");
     const [manualSubjectName, setManualSubjectName] = useState("Hindi");
-    const [manualReceiptDate, setManualReceiptDate] = useState("");
+    const [manualReceiptDate, setManualReceiptDate] = useState(initialIstPayment.dateKey);
     const [isSavingManualPayment, setIsSavingManualPayment] = useState(false);
+
+    const handleManualReceiptDateChange = (dateStr: string) => {
+        setManualReceiptDate(dateStr);
+        const parsed = parseReceiptDateYearMonth(dateStr);
+        if (parsed) {
+            setManualMonth(parsed.month);
+            setManualYear(parsed.year);
+        }
+    };
 
     // Quick Password Reset States
     const [showResetPassword, setShowResetPassword] = useState(false);
@@ -457,12 +468,15 @@ export default function OperationsDashboard() {
                         console.error("Popup blocked:", e);
                     }
                 }
+                const resetIstPayment = getIstDateTimeParts();
                 setShowManualPayment(false);
                 setManualStudentId("");
                 setManualAmount("");
                 setManualTxnId("");
                 setManualSubjectName("Hindi");
-                setManualReceiptDate("");
+                setManualReceiptDate(resetIstPayment.dateKey);
+                setManualMonth(resetIstPayment.month);
+                setManualYear(resetIstPayment.year);
                 await loadData();
             } else {
                 toast.error(res.error || "Failed to record manual payment.");
@@ -1558,15 +1572,28 @@ export default function OperationsDashboard() {
                                 />
                             </div>
 
-                            {/* Month and Year Select */}
+                            {/* Receipt Date Picker (auto-syncs Billing/Revenue Month & Year) */}
+                            <div className="space-y-1.5">
+                                <Label htmlFor="manual-receipt-date">Receipt Date *</Label>
+                                <Input 
+                                    id="manual-receipt-date"
+                                    required
+                                    type="date"
+                                    value={manualReceiptDate}
+                                    onChange={(e) => handleManualReceiptDateChange(e.target.value)}
+                                    className="rounded-xl h-10 text-xs"
+                                />
+                            </div>
+
+                            {/* Month and Year Display (synced from Receipt Date) */}
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="manual-billing-month">Billing Month *</Label>
+                                    <Label htmlFor="manual-billing-month">Revenue Month (from Date)</Label>
                                     <select 
                                         id="manual-billing-month"
                                         value={manualMonth}
-                                        onChange={(e) => setManualMonth(Number(e.target.value))}
-                                        className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background"
+                                        disabled
+                                        className="rounded-xl h-10 border border-muted/50 text-xs px-3 w-full bg-muted/40"
                                     >
                                         {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                                             <option key={m} value={m}>
@@ -1576,15 +1603,14 @@ export default function OperationsDashboard() {
                                     </select>
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="manual-billing-year">Billing Year *</Label>
+                                    <Label htmlFor="manual-billing-year">Revenue Year (from Date)</Label>
                                     <select 
                                         id="manual-billing-year"
                                         value={manualYear}
-                                        onChange={(e) => setManualYear(Number(e.target.value))}
-                                        className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background"
+                                        disabled
+                                        className="rounded-xl h-10 border border-muted/50 text-xs px-3 w-full bg-muted/40"
                                     >
-                                        <option value={new Date().getFullYear()}>{new Date().getFullYear()}</option>
-                                        <option value={new Date().getFullYear() + 1}>{new Date().getFullYear() + 1}</option>
+                                        <option value={manualYear}>{manualYear}</option>
                                     </select>
                                 </div>
                             </div>
@@ -1636,18 +1662,6 @@ export default function OperationsDashboard() {
                                         className="rounded-xl h-10 text-xs mt-1.5"
                                     />
                                 )}
-                            </div>
-
-                            {/* Receipt Date Picker */}
-                            <div className="space-y-1.5">
-                                <Label htmlFor="manual-receipt-date">Receipt Date (Optional, defaults to today)</Label>
-                                <Input 
-                                    id="manual-receipt-date"
-                                    type="date"
-                                    value={manualReceiptDate}
-                                    onChange={(e) => setManualReceiptDate(e.target.value)}
-                                    className="rounded-xl h-10 text-xs"
-                                />
                             </div>
 
                             {/* Transaction ID / Bank Reference */}
