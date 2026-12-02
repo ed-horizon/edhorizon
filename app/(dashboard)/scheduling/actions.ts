@@ -6,6 +6,10 @@ import { addDays, format, isAfter, parseISO, startOfDay, endOfDay } from "date-f
 import { createAdminClient } from "@/lib/supabase/admin"
 import { canManageSchedule, SCHEDULE_MANAGER_ROLES } from "@/lib/schedule-authorization"
 import { getIstDateTimeParts, getLocalDateKey, parseIstDateTimeToUtcIso } from "@/lib/utils"
+import {
+    isPrimaryAllocatedTeacher,
+    isTeacherAllocatedToStudent,
+} from "@/lib/tutor-allocation"
 
 interface SchedulePayload {
     student_id: string;
@@ -165,6 +169,36 @@ export async function createClassSchedule(payload: SchedulePayload) {
             return { success: false, error: "Tutor assignment is required." }
         }
 
+        const adminClient = createAdminClient();
+        const { data: studentDetails } = await adminClient
+            .from('student_details')
+            .select(`
+                classes_per_month,
+                classes_per_month_2,
+                classes_per_month_3,
+                classes_per_month_4,
+                classes_per_month_5,
+                assigned_teacher_id,
+                assigned_teacher_id_2,
+                assigned_teacher_id_3,
+                assigned_teacher_id_4,
+                assigned_teacher_id_5,
+                subject_name_1,
+                subject_name_2,
+                subject_name_3,
+                subject_name_4,
+                subject_name_5
+            `)
+            .eq('id', payload.student_id)
+            .maybeSingle();
+
+        if (!isTeacherAllocatedToStudent(studentDetails, teacherId)) {
+            return {
+                success: false,
+                error: "This tutor is not allocated to the selected student. Please allocate the tutor to the student (or subject) in Student Directory first."
+            };
+        }
+
         // 1. Insert into class_schedules
         const { data: schedule, error: scheduleError } = await supabase
             .from('class_schedules')
@@ -213,37 +247,21 @@ export async function createClassSchedule(payload: SchedulePayload) {
                 .gte('scheduled_at', payload.start_date);
         }
 
-        // Sync to student_details
-        const timeHHMM = payload.time_of_day.substring(0, 5);
-        const { error: studentUpdateError } = await supabase
-            .from('student_details')
-            .update({
-                preferred_meeting_link: payload.meeting_link,
-                preferred_time: timeHHMM
-            })
-            .eq('id', payload.student_id);
+        // Sync meeting link & preferred time only for the student's primary allocated tutor
+        if (isPrimaryAllocatedTeacher(studentDetails, teacherId)) {
+            const timeHHMM = payload.time_of_day.substring(0, 5);
+            const { error: studentUpdateError } = await supabase
+                .from('student_details')
+                .update({
+                    preferred_meeting_link: payload.meeting_link,
+                    preferred_time: timeHHMM
+                })
+                .eq('id', payload.student_id);
 
-        if (studentUpdateError) {
-            console.error("Error syncing student preferences in createClassSchedule:", studentUpdateError);
+            if (studentUpdateError) {
+                console.error("Error syncing student preferences in createClassSchedule:", studentUpdateError);
+            }
         }
-
-        // Fetch student details to get the exact class count config for this subject
-        const { data: studentDetails } = await supabase
-            .from('student_details')
-            .select(`
-                classes_per_month,
-                subject_name_1,
-                classes_per_month_2,
-                subject_name_2,
-                classes_per_month_3,
-                subject_name_3,
-                classes_per_month_4,
-                subject_name_4,
-                classes_per_month_5,
-                subject_name_5
-            `)
-            .eq('id', payload.student_id)
-            .maybeSingle();
 
         const maxClasses = resolveMaxClassesForSubject(payload.title, studentDetails);
 
@@ -267,12 +285,13 @@ export async function createClassSchedule(payload: SchedulePayload) {
         // Limit occurrences by student's monthly limit
         computedDates = limitDatesByMonthlyMax(computedDates, maxClasses, payload.clientOffsetMinutes || 0);
 
-        // Filter out dates that already have a class scheduled for this student at that exact time to prevent duplicates
+        // Filter out dates that already have a non-cancelled class scheduled for this student at that exact time to prevent duplicates
         if (computedDates.length > 0) {
             const { data: existingClasses, error: fetchClassesError } = await supabase
                 .from('live_classes')
                 .select('scheduled_at')
                 .eq('student_id', payload.student_id)
+                .neq('status', 'cancelled')
                 .in('scheduled_at', computedDates);
 
             if (fetchClassesError) throw fetchClassesError;
@@ -326,13 +345,42 @@ export async function updateClassSchedule(scheduleId: string, payload: Partial<S
         const adminClient = createAdminClient();
         const { data: existing, error: fetchErr } = await adminClient
             .from('class_schedules')
-            .select('id, teacher_id')
+            .select('id, teacher_id, student_id')
             .eq('id', scheduleId)
             .single()
 
         if (fetchErr || !existing) throw new Error("Schedule not found")
         if (!canManageSchedule(actor, existing.teacher_id)) {
             return { success: false, error: "Unauthorized" };
+        }
+
+        const { data: studentDetails } = await adminClient
+            .from('student_details')
+            .select(`
+                classes_per_month,
+                classes_per_month_2,
+                classes_per_month_3,
+                classes_per_month_4,
+                classes_per_month_5,
+                assigned_teacher_id,
+                assigned_teacher_id_2,
+                assigned_teacher_id_3,
+                assigned_teacher_id_4,
+                assigned_teacher_id_5,
+                subject_name_1,
+                subject_name_2,
+                subject_name_3,
+                subject_name_4,
+                subject_name_5
+            `)
+            .eq('id', existing.student_id)
+            .maybeSingle();
+
+        if (!isTeacherAllocatedToStudent(studentDetails, existing.teacher_id)) {
+            return {
+                success: false,
+                error: "This schedule's tutor is no longer allocated to the student. Cancel this schedule and assign the allocated tutor instead."
+            };
         }
 
         // 1. Update schedule parent
@@ -354,8 +402,8 @@ export async function updateClassSchedule(scheduleId: string, payload: Partial<S
 
         if (updateErr) throw updateErr
 
-        // Sync to student_details
-        if (payload.meeting_link || payload.time_of_day) {
+        // Sync meeting link & preferred time only for the student's primary allocated tutor
+        if ((payload.meeting_link || payload.time_of_day) && isPrimaryAllocatedTeacher(studentDetails, existing.teacher_id)) {
             const updateFields: { preferred_meeting_link?: string; preferred_time?: string } = {};
             if (payload.meeting_link) updateFields.preferred_meeting_link = payload.meeting_link;
             if (payload.time_of_day) updateFields.preferred_time = payload.time_of_day.substring(0, 5);
@@ -381,24 +429,6 @@ export async function updateClassSchedule(scheduleId: string, payload: Partial<S
             .gt('scheduled_at', now)
 
         if (deleteErr) throw deleteErr
-
-        // Fetch student details to get the exact class count config for this subject
-        const { data: studentDetails } = await supabase
-            .from('student_details')
-            .select(`
-                classes_per_month,
-                subject_name_1,
-                classes_per_month_2,
-                subject_name_2,
-                classes_per_month_3,
-                subject_name_3,
-                classes_per_month_4,
-                subject_name_4,
-                classes_per_month_5,
-                subject_name_5
-            `)
-            .eq('id', updatedSchedule.student_id)
-            .maybeSingle();
 
         const maxClasses = resolveMaxClassesForSubject(updatedSchedule.title, studentDetails);
 
@@ -427,12 +457,13 @@ export async function updateClassSchedule(scheduleId: string, payload: Partial<S
         // Limit occurrences by student's monthly limit
         futureDates = limitDatesByMonthlyMax(futureDates, maxClasses, payload.clientOffsetMinutes || 0);
 
-        // Filter out dates that already have a class scheduled for this student at that exact time to prevent duplicates
+        // Filter out dates that already have a non-cancelled class scheduled for this student at that exact time to prevent duplicates
         if (futureDates.length > 0) {
             const { data: existingClasses, error: fetchClassesError } = await supabase
                 .from('live_classes')
                 .select('scheduled_at')
                 .eq('student_id', updatedSchedule.student_id)
+                .neq('status', 'cancelled')
                 .in('scheduled_at', futureDates);
 
             if (fetchClassesError) throw fetchClassesError;
