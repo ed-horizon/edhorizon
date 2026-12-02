@@ -9,6 +9,12 @@ import { generateNextReceiptNumber } from "@/app/(dashboard)/payments/actions";
 import { getEpochMs, getIstDateTimeParts, getIstMonthUtcBounds, getLocalDateKey } from "@/lib/utils";
 import { filterActiveTutors } from "@/lib/tutor-availability";
 import {
+    getAllocatedTeacherIds,
+    isPrimaryAllocatedTeacher,
+    isTeacherAllocatedToStudent,
+    STUDENT_ALLOCATION_SELECT_COLUMNS,
+} from "@/lib/tutor-allocation";
+import {
     deleteR2Object,
     getSignedDownloadUrl,
     getSignedUploadUrl,
@@ -512,6 +518,16 @@ export async function getAssignedStudents() {
         custom_student_id?: string | null;
         preferred_time?: string | null;
         preferred_meeting_link?: string | null;
+        assigned_teacher_id?: string | null;
+        assigned_teacher_id_2?: string | null;
+        assigned_teacher_id_3?: string | null;
+        assigned_teacher_id_4?: string | null;
+        assigned_teacher_id_5?: string | null;
+        subject_name_1?: string | null;
+        subject_name_2?: string | null;
+        subject_name_3?: string | null;
+        subject_name_4?: string | null;
+        subject_name_5?: string | null;
     }) => {
         const profile = profileMap[d.id];
         const activeSch = scheduleMap[d.id];
@@ -527,7 +543,9 @@ export async function getAssignedStudents() {
             custom_student_id: d.custom_student_id,
             preferred_meeting_link: preferredMeetingLink,
             preferred_time: preferredTime,
-            day_timings: activeSch?.day_timings || null
+            day_timings: activeSch?.day_timings || null,
+            assigned_teacher_ids: getAllocatedTeacherIds(d),
+            details: d,
         };
     });
 }
@@ -562,8 +580,34 @@ export async function createLiveClass(payload: {
         const isAdminOrOps = ['admin', 'super_admin', 'hr', 'operations'].includes(profile?.role || '');
         const teacherId = (isAdminOrOps && payload.teacher_id) ? payload.teacher_id : user.id;
 
-        // Also update the student's preferred link/time if provided
-        if (payload.meeting_link) {
+        const adminClient = createAdminClient();
+        const { data: studentDetails } = await adminClient
+            .from('student_details')
+            .select(STUDENT_ALLOCATION_SELECT_COLUMNS)
+            .eq('id', payload.student_id)
+            .maybeSingle();
+
+        if (!isTeacherAllocatedToStudent(studentDetails, teacherId)) {
+            return { error: "This tutor is not allocated to the selected student. Please allocate the tutor to the student (or subject) in Student Directory first." };
+        }
+
+        // Prevent duplicate non-cancelled classes at the exact same scheduled time for this student & tutor
+        const { data: existingDuplicate } = await adminClient
+            .from('live_classes')
+            .select('id')
+            .eq('student_id', payload.student_id)
+            .eq('teacher_id', teacherId)
+            .eq('scheduled_at', payload.scheduled_at)
+            .neq('status', 'cancelled')
+            .limit(1)
+            .maybeSingle();
+
+        if (existingDuplicate) {
+            return { error: "A class session is already scheduled for this student and tutor at the selected date and time." };
+        }
+
+        // Sync meeting link & preferred time only for the student's primary allocated tutor
+        if (payload.meeting_link && isPrimaryAllocatedTeacher(studentDetails, teacherId)) {
             let timeVal = payload.preferred_time;
             if (!timeVal && payload.scheduled_at) {
                 try {
@@ -730,6 +774,18 @@ export async function getAllStudentsAdmin() {
             student_details!student_details_id_fkey (
                 status,
                 custom_student_id,
+                preferred_meeting_link,
+                preferred_time,
+                assigned_teacher_id,
+                assigned_teacher_id_2,
+                assigned_teacher_id_3,
+                assigned_teacher_id_4,
+                assigned_teacher_id_5,
+                subject_name_1,
+                subject_name_2,
+                subject_name_3,
+                subject_name_4,
+                subject_name_5,
                 assigned_teacher:profiles!student_details_assigned_teacher_id_fkey (
                     staff_details (status)
                 )
@@ -756,7 +812,11 @@ export async function getAllStudentsAdmin() {
             id: s.id,
             full_name: s.full_name,
             email: s.email,
-            custom_student_id: details?.custom_student_id || null
+            custom_student_id: details?.custom_student_id || null,
+            preferred_meeting_link: details?.preferred_meeting_link || null,
+            preferred_time: details?.preferred_time || null,
+            assigned_teacher_ids: getAllocatedTeacherIds(details),
+            details: details || null,
         };
     });
 }
@@ -791,20 +851,36 @@ export async function completeLiveClass(classId: string) {
         .eq('id', user.id)
         .single();
 
-    // Check if scheduled more than 24 hours ago
+    // Check if scheduled more than 24 hours ago & enforce tutor-student allocation for teachers
     const { data: classObj } = await supabase
         .from('live_classes')
-        .select('scheduled_at, status, verification_status')
+        .select('teacher_id, student_id, scheduled_at, status, verification_status')
         .eq('id', classId)
         .single();
 
-    if (profile?.role === 'teacher' && classObj?.scheduled_at) {
-        const elapsed = new Date().getTime() - new Date(classObj.scheduled_at).getTime();
-        if (elapsed > 24 * 60 * 60 * 1000) {
-            return { 
-                success: false, 
-                error: "This session is locked because it was scheduled more than 24 hours ago. Tutors are only permitted to mark attendance within 24 hours of the session. Please contact HR or Operations to log this session." 
-            };
+    if (profile?.role === 'teacher') {
+        if (!classObj || classObj.teacher_id !== user.id) {
+            return { success: false, error: "You are not assigned to this class session." };
+        }
+        if (classObj.student_id) {
+            const adminClient = createAdminClient();
+            const { data: studentDetails } = await adminClient
+                .from('student_details')
+                .select(STUDENT_ALLOCATION_SELECT_COLUMNS)
+                .eq('id', classObj.student_id)
+                .maybeSingle();
+            if (!isTeacherAllocatedToStudent(studentDetails, user.id)) {
+                return { success: false, error: "You are not allocated to this student. Contact HR or Operations if this session was mis-scheduled." };
+            }
+        }
+        if (classObj?.scheduled_at) {
+            const elapsed = new Date().getTime() - new Date(classObj.scheduled_at).getTime();
+            if (elapsed > 24 * 60 * 60 * 1000) {
+                return { 
+                    success: false, 
+                    error: "This session is locked because it was scheduled more than 24 hours ago. Tutors are only permitted to mark attendance within 24 hours of the session. Please contact HR or Operations to log this session." 
+                };
+            }
         }
     }
 
@@ -845,17 +921,33 @@ export async function markStudentAttendance(classId: string, studentId: string, 
         .eq('id', user.id)
         .single();
 
-    // Check if scheduled more than 24 hours ago
+    // Check if scheduled more than 24 hours ago & enforce tutor-student allocation for teachers
     const { data: classObj } = await supabase
         .from('live_classes')
-        .select('scheduled_at')
+        .select('teacher_id, student_id, scheduled_at')
         .eq('id', classId)
         .single();
 
-    if (profile?.role === 'teacher' && classObj?.scheduled_at) {
-        const elapsed = new Date().getTime() - new Date(classObj.scheduled_at).getTime();
-        if (elapsed > 24 * 60 * 60 * 1000) {
-            throw new Error("This session is locked because it was scheduled more than 24 hours ago. Tutors are only permitted to mark attendance within 24 hours of the session.");
+    if (profile?.role === 'teacher') {
+        if (!classObj || classObj.teacher_id !== user.id) {
+            throw new Error("You are not assigned to this class session.");
+        }
+        if (classObj.student_id) {
+            const adminClient = createAdminClient();
+            const { data: studentDetails } = await adminClient
+                .from('student_details')
+                .select(STUDENT_ALLOCATION_SELECT_COLUMNS)
+                .eq('id', classObj.student_id)
+                .maybeSingle();
+            if (!isTeacherAllocatedToStudent(studentDetails, user.id)) {
+                throw new Error("You are not allocated to this student. Contact HR or Operations if this session was mis-scheduled.");
+            }
+        }
+        if (classObj?.scheduled_at) {
+            const elapsed = new Date().getTime() - new Date(classObj.scheduled_at).getTime();
+            if (elapsed > 24 * 60 * 60 * 1000) {
+                throw new Error("This session is locked because it was scheduled more than 24 hours ago. Tutors are only permitted to mark attendance within 24 hours of the session.");
+            }
         }
     }
 
@@ -1443,6 +1535,30 @@ export async function verifyClassAttendance(
     }
 
     const adminClient = createAdminClient();
+
+    if (verificationStatus === 'verified') {
+        const { data: classRow } = await adminClient
+            .from('live_classes')
+            .select('teacher_id, student_id')
+            .eq('id', classId)
+            .maybeSingle();
+
+        if (classRow?.student_id && classRow?.teacher_id) {
+            const { data: studentDetails } = await adminClient
+                .from('student_details')
+                .select(STUDENT_ALLOCATION_SELECT_COLUMNS)
+                .eq('id', classRow.student_id)
+                .maybeSingle();
+
+            if (!isTeacherAllocatedToStudent(studentDetails, classRow.teacher_id)) {
+                return {
+                    success: false,
+                    error: "Cannot verify session: this tutor is not currently allocated to the student. Reject the mis-scheduled class or update the student's tutor allocation first."
+                };
+            }
+        }
+    }
+
     const { error } = await adminClient.rpc('verify_class_attendance_with_payroll', {
         p_class_id: classId,
         p_verified_by: user.id,
@@ -2613,15 +2729,38 @@ export async function logTutorJoinClass(classId: string) {
     if (!user) return { success: false, error: "Unauthorized" };
 
     // Set tutor_joined_at to NOW() and change class status to 'ongoing' if it was 'scheduled'
+    const { data: callerProfile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .single();
+
     const { data: classData, error: fetchError } = await supabase
         .from('live_classes')
-        .select('status, tutor_joined_at, scheduled_at')
+        .select('teacher_id, student_id, status, tutor_joined_at, scheduled_at')
         .eq('id', classId)
         .single();
 
     if (fetchError) {
         console.error("logTutorJoinClass fetch error:", fetchError);
         return { success: false, error: fetchError.message };
+    }
+
+    if (callerProfile?.role === 'teacher') {
+        if (classData.teacher_id !== user.id) {
+            return { success: false, error: "You are not assigned to this class session." };
+        }
+        if (classData.student_id) {
+            const adminClient = createAdminClient();
+            const { data: studentDetails } = await adminClient
+                .from('student_details')
+                .select(STUDENT_ALLOCATION_SELECT_COLUMNS)
+                .eq('id', classData.student_id)
+                .maybeSingle();
+            if (!isTeacherAllocatedToStudent(studentDetails, user.id)) {
+                return { success: false, error: "You are not allocated to this student. Contact HR or Operations if this session was mis-scheduled." };
+            }
+        }
     }
 
     const updates: { tutor_joined_at?: string; tutor_joined_late?: boolean; status?: 'ongoing' } = {};

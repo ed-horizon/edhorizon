@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { parseStudentIdAndMobile, parseIstDateTimeToUtcIso } from "@/lib/utils"
+import { getSubjectsForAllocatedTeacher } from "@/lib/tutor-allocation"
 
 export function CreateLiveClassDialog({
     preselectedStudentId,
@@ -109,14 +110,48 @@ export function CreateLiveClassDialog({
         }
     }
 
+    const handleTeacherChange = (teacherId: string) => {
+        setSelectedTeacherId(teacherId)
+        if (selectedStudentId) {
+            const currentStudent = students.find(s => s.id === selectedStudentId)
+            const allocatedIds: string[] = currentStudent?.assigned_teacher_ids || []
+            if (!allocatedIds.includes(teacherId)) {
+                setSelectedStudentId("")
+            } else {
+                const subjects = getSubjectsForAllocatedTeacher(currentStudent?.details, teacherId)
+                if (subjects.length === 1 && !subject.trim()) {
+                    setSubject(subjects[0])
+                }
+            }
+        }
+    }
+
     const handleStudentChange = (studentId: string) => {
         setSelectedStudentId(studentId)
         const student = students.find(s => s.id === studentId)
         if (student) {
+            const allocatedIds: string[] = student.assigned_teacher_ids || []
+            let activeTeacherId = selectedTeacherId
+            if (isAdminOrOps && (!activeTeacherId || !allocatedIds.includes(activeTeacherId))) {
+                activeTeacherId = allocatedIds.length === 1 ? allocatedIds[0] : ""
+                setSelectedTeacherId(activeTeacherId)
+            }
+            const subjects = getSubjectsForAllocatedTeacher(student.details, activeTeacherId)
+            if (subjects.length === 1 && !subject.trim()) {
+                setSubject(subjects[0])
+            }
             if (student.preferred_meeting_link) setMeetingLink(student.preferred_meeting_link)
             if (student.preferred_time) setScheduledTime(student.preferred_time)
         }
     }
+
+    const selectedStudentRecord = students.find(s => s.id === selectedStudentId)
+    const availableTeachers = (isAdminOrOps && selectedStudentRecord)
+        ? teachers.filter(t => (selectedStudentRecord.assigned_teacher_ids || []).includes(t.id))
+        : teachers
+    const availableStudents = (isAdminOrOps && selectedTeacherId)
+        ? students.filter(s => (s.assigned_teacher_ids || []).includes(selectedTeacherId))
+        : students
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault()
@@ -212,14 +247,18 @@ export function CreateLiveClassDialog({
                             <Label className="font-bold text-[10px] uppercase tracking-widest opacity-60 flex items-center gap-2 text-foreground">
                                 <UserCheck size={12} className="text-indigo-500" /> Select Tutor *
                             </Label>
-                            <Select onValueChange={setSelectedTeacherId} value={selectedTeacherId}>
+                            <Select onValueChange={handleTeacherChange} value={selectedTeacherId}>
                                 <SelectTrigger className="h-12 rounded-2xl border-2 border-muted/30 bg-background text-sm font-bold">
                                     <SelectValue placeholder="Choose a teacher..." />
                                 </SelectTrigger>
                                 <SelectContent className="rounded-2xl border-2 border-border/40">
-                                    {teachers.map((t) => (
-                                        <SelectItem key={t.id} value={t.id} className="rounded-xl mt-1">{t.full_name || t.email}</SelectItem>
-                                    ))}
+                                    {availableTeachers.length === 0 ? (
+                                        <div className="p-4 text-center text-xs text-muted-foreground italic">No allocated tutors found for this student. Assign a tutor in Student Directory first.</div>
+                                    ) : (
+                                        availableTeachers.map((t) => (
+                                            <SelectItem key={t.id} value={t.id} className="rounded-xl mt-1">{t.full_name || t.email}</SelectItem>
+                                        ))
+                                    )}
                                 </SelectContent>
                             </Select>
                         </div>
@@ -235,10 +274,10 @@ export function CreateLiveClassDialog({
                                 <SelectValue placeholder="Choose a student..." />
                             </SelectTrigger>
                             <SelectContent className="rounded-2xl border-2 border-border/40">
-                                {students.length === 0 ? (
-                                    <div className="p-4 text-center text-xs text-muted-foreground italic">No students available.</div>
+                                {availableStudents.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-muted-foreground italic">No students available for this tutor.</div>
                                 ) : (
-                                    students.map((s) => {
+                                    availableStudents.map((s) => {
                                         const { studentId } = parseStudentIdAndMobile(s.custom_student_id);
                                         const displayId = studentId ? ` [ID: ${studentId}]` : "";
                                         return (

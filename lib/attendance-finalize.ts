@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isTeacherAllocatedToStudent, STUDENT_ALLOCATION_SELECT_COLUMNS } from "@/lib/tutor-allocation";
 import { revalidatePath } from "next/cache";
 
 export interface StudentAttendanceEntry {
@@ -50,7 +52,7 @@ export async function executeFinalizeClassSession(payload: FinalizeAttendancePay
     // Fetch the target live class session
     const { data: classObj, error: fetchError } = await supabase
         .from('live_classes')
-        .select('id, status, verification_status, scheduled_at, tutor_joined_at, student_joined_at')
+        .select('id, teacher_id, student_id, status, verification_status, scheduled_at, tutor_joined_at, student_joined_at')
         .eq('id', classId)
         .maybeSingle();
 
@@ -60,6 +62,26 @@ export async function executeFinalizeClassSession(payload: FinalizeAttendancePay
 
     // Role-based validations for teachers
     if (profile?.role === 'teacher') {
+        if (classObj.teacher_id !== user.id) {
+            return {
+                success: false,
+                error: "You are not assigned to this class session."
+            };
+        }
+        if (classObj.student_id) {
+            const adminClient = createAdminClient();
+            const { data: studentDetails } = await adminClient
+                .from('student_details')
+                .select(STUDENT_ALLOCATION_SELECT_COLUMNS)
+                .eq('id', classObj.student_id)
+                .maybeSingle();
+            if (!isTeacherAllocatedToStudent(studentDetails, user.id)) {
+                return {
+                    success: false,
+                    error: "You are not allocated to this student. Contact HR or Operations if this session was mis-scheduled."
+                };
+            }
+        }
         if (classObj.status === 'completed') {
             return {
                 success: false,
