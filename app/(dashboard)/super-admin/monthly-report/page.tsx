@@ -10,7 +10,8 @@ import {
     CheckCircle2, Clock, ArrowLeft, 
     Activity, Loader2, Plus, Trash2, Receipt, ExternalLink
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTimeInZone, getIstDateTimeParts } from "@/lib/utils";
+import { getPaymentEffectiveDate } from "@/lib/payment-date";
 import { getMonthlyReportData, addMonthlyExpense, deleteMonthlyExpense } from "../actions";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -62,8 +63,9 @@ const EXPENSE_CATEGORIES = [
 ];
 
 export default function MonthlyReportPage() {
-    const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
-    const [selectedMonth, setSelectedMonth] = useState(() => new Date().getMonth() + 1);
+    const initialIst = getIstDateTimeParts();
+    const [selectedYear, setSelectedYear] = useState(() => initialIst.year);
+    const [selectedMonth, setSelectedMonth] = useState(() => initialIst.month);
     const [reportData, setReportData] = useState<MonthlyReport | null>(null);
     const [historyList, setHistoryList] = useState<HistorySummary[]>([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -75,7 +77,7 @@ export default function MonthlyReportPage() {
     const [expenseTitle, setExpenseTitle] = useState("");
     const [expenseCategory, setExpenseCategory] = useState("Software & Tech");
     const [expenseAmount, setExpenseAmount] = useState("");
-    const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().split('T')[0]);
+    const [expenseDate, setExpenseDate] = useState(() => initialIst.dateKey);
     const [expenseNotes, setExpenseNotes] = useState("");
     const [isSubmittingExpense, setIsSubmittingExpense] = useState(false);
 
@@ -107,16 +109,18 @@ export default function MonthlyReportPage() {
     const loadHistorySummaries = async () => {
         setIsHistoryLoading(true);
         try {
-            const now = new Date();
+            const { year: istYear, month: istMonth } = getIstDateTimeParts();
             const promises = [];
-            // Retrieve data for the past 6 months to display in comparison chart
+            // Retrieve data for the past 6 months to display in comparison chart (in IST)
             for (let i = 5; i >= 0; i--) {
-                const targetDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
+                const targetDate = new Date(Date.UTC(istYear, istMonth - 1 - i, 15));
+                const tYear = targetDate.getUTCFullYear();
+                const tMonthIdx = targetDate.getUTCMonth();
                 promises.push(
-                    getMonthlyReportData(targetDate.getFullYear(), targetDate.getMonth() + 1).then(res => ({
-                        year: targetDate.getFullYear(),
-                        month: targetDate.getMonth() + 1,
-                        monthName: MONTHS[targetDate.getMonth()].label.substring(0, 3),
+                    getMonthlyReportData(tYear, tMonthIdx + 1).then(res => ({
+                        year: tYear,
+                        month: tMonthIdx + 1,
+                        monthName: MONTHS[tMonthIdx].label.substring(0, 3),
                         revenue: res.revenueCollected || 0,
                         expenses: res.totalExpenses || 0,
                         profit: res.netProfit || 0,
@@ -488,7 +492,7 @@ export default function MonthlyReportPage() {
                                                                 <p className="text-[10px] text-muted-foreground">{p.student?.email || "No email"}</p>
                                                             </td>
                                                             <td className="p-4 text-muted-foreground font-medium">
-                                                                {new Date(p.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                                                                {formatDateTimeInZone(getPaymentEffectiveDate(p), 'MMM dd, yyyy')}
                                                             </td>
                                                             <td className="p-4">
                                                                 <Badge variant="secondary" className="text-[9px] font-black uppercase rounded-full px-2 py-0.5 border-none">
@@ -538,7 +542,7 @@ export default function MonthlyReportPage() {
                                                                 <p className="text-[10px] text-muted-foreground">{p.student?.email || "No email"}</p>
                                                             </td>
                                                             <td className="p-4 text-muted-foreground font-medium">
-                                                                {new Date(p.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                                                                {formatDateTimeInZone(getPaymentEffectiveDate(p), 'MMM dd, yyyy')}
                                                             </td>
                                                             <td className="p-4">
                                                                 <Badge className={cn(
@@ -629,7 +633,7 @@ export default function MonthlyReportPage() {
                                                                         </Badge>
                                                                     </td>
                                                                     <td className="p-3 text-muted-foreground font-medium">
-                                                                        {new Date(exp.expense_date || exp.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                                                                        {formatDateTimeInZone(exp.expense_date || exp.created_at, 'MMM dd, yyyy')}
                                                                     </td>
                                                                     <td className="p-3 text-right font-bold text-amber-600 dark:text-amber-400">
                                                                         {formatCurrency(exp.amount)}
