@@ -3,6 +3,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getIstDateTimeParts } from "@/lib/utils";
+import { parseReceiptDateYearMonth, resolveManualPaymentPeriod } from "@/lib/payment-date";
 
 type TeacherRelation = {
     staff_details?: { status?: string } | Array<{ status?: string }>;
@@ -387,6 +389,19 @@ export async function recordManualPayment(payload: {
 
     const supabase = await createClient();
 
+    if (payload.receiptDate && !parseReceiptDateYearMonth(payload.receiptDate)) {
+        return { success: false, error: "Invalid receipt date format. Please select a valid calendar date." };
+    }
+
+    // Rule: Billing month & year strictly follow the receipt date's month & year whenever a receipt date is provided
+    const istToday = getIstDateTimeParts();
+    const { billingMonth, billingYear, receiptDate } = resolveManualPaymentPeriod(
+        payload.receiptDate,
+        payload.month,
+        payload.year,
+        istToday
+    );
+
     // Generate a unique receipt number
     const receiptNumber = await generateNextReceiptNumber();
 
@@ -395,14 +410,14 @@ export async function recordManualPayment(payload: {
         .insert({
             student_id: payload.studentId,
             amount: payload.amount,
-            billing_month: payload.month,
-            billing_year: payload.year,
+            billing_month: billingMonth,
+            billing_year: billingYear,
             payment_method: payload.method,
             transaction_id: payload.transactionId || null,
             status: 'completed',
             receipt_number: receiptNumber,
             subject_name: payload.subjectName || 'Hindi',
-            receipt_date: payload.receiptDate || null
+            receipt_date: receiptDate
         })
         .select()
         .single();
@@ -419,6 +434,9 @@ export async function recordManualPayment(payload: {
     }
 
     revalidatePath('/(dashboard)/operations');
+    revalidatePath('/(dashboard)/operations/fee-ledger');
+    revalidatePath('/(dashboard)/super-admin');
+    revalidatePath('/(dashboard)/super-admin/monthly-report');
     return { success: true, payment };
 }
 
