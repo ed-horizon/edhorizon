@@ -14,7 +14,6 @@ import { Badge } from "@/components/ui/badge"
 import { format, parseISO } from "date-fns"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog"
 import { formatTime12Hour, parseStudentIdAndMobile } from "@/lib/utils"
-import { getSubjectsForAllocatedTeacher, type StudentAllocationRecord } from "@/lib/tutor-allocation"
 import {
   Select,
   SelectContent,
@@ -68,8 +67,6 @@ type Student = {
     custom_student_id?: string | null;
     preferred_meeting_link?: string | null;
     preferred_time?: string | null;
-    assigned_teacher_ids?: string[];
-    details?: StudentAllocationRecord | null;
 };
 
 export function ManageSchedulesDialog({ initialSchedule, trigger, onSuccess }: ManageSchedulesDialogProps = {}) {
@@ -234,48 +231,14 @@ export function ManageSchedulesDialog({ initialSchedule, trigger, onSuccess }: M
         setView('edit')
     }
 
-    const handleTeacherChange = (teacherId: string) => {
-        setSelectedTeacherId(teacherId)
-        if (selectedStudentId) {
-            const currentStudent = assignedStudents.find(s => s.id === selectedStudentId)
-            const allocatedIds = currentStudent?.assigned_teacher_ids || []
-            if (!allocatedIds.includes(teacherId)) {
-                setSelectedStudentId("")
-            } else {
-                const subjects = getSubjectsForAllocatedTeacher(currentStudent?.details, teacherId)
-                if (subjects.length === 1 && !subject.trim()) {
-                    setSubject(subjects[0])
-                }
-            }
-        }
-    }
-
     const handleStudentChange = (studentId: string) => {
         setSelectedStudentId(studentId)
         const student = assignedStudents.find(s => s.id === studentId)
         if (student) {
-            const allocatedIds = student.assigned_teacher_ids || []
-            let activeTeacherId = selectedTeacherId
-            if (isAdminOrOps && (!activeTeacherId || !allocatedIds.includes(activeTeacherId))) {
-                activeTeacherId = allocatedIds.length === 1 ? allocatedIds[0] : ""
-                setSelectedTeacherId(activeTeacherId)
-            }
-            const subjects = getSubjectsForAllocatedTeacher(student.details, activeTeacherId)
-            if (subjects.length === 1 && !subject.trim()) {
-                setSubject(subjects[0])
-            }
             if (student.preferred_meeting_link && !meetingLink) setMeetingLink(student.preferred_meeting_link)
             if (student.preferred_time && !scheduledTime) setScheduledTime(student.preferred_time)
         }
     }
-
-    const selectedStudentRecord = assignedStudents.find(s => s.id === selectedStudentId)
-    const availableTeachers = (isAdminOrOps && selectedStudentRecord && view === 'create')
-        ? teachers.filter(t => (selectedStudentRecord.assigned_teacher_ids || []).includes(t.id))
-        : teachers
-    const availableStudents = (isAdminOrOps && selectedTeacherId && view === 'create')
-        ? assignedStudents.filter(s => (s.assigned_teacher_ids || []).includes(selectedTeacherId))
-        : assignedStudents
 
     const toggleDay = (dayValue: number) => {
         if (patternDays.includes(dayValue)) {
@@ -480,18 +443,14 @@ export function ManageSchedulesDialog({ initialSchedule, trigger, onSuccess }: M
                                     <Label className="font-bold text-[10px] uppercase tracking-widest opacity-60 flex items-center gap-2 text-foreground">
                                         <UserCheck size={12} className="text-indigo-500" /> Target Tutor *
                                     </Label>
-                                    <Select onValueChange={handleTeacherChange} value={selectedTeacherId} disabled={view === 'edit'}>
+                                    <Select onValueChange={setSelectedTeacherId} value={selectedTeacherId} disabled={view === 'edit'}>
                                         <SelectTrigger className="h-12 rounded-2xl border-2 border-muted/30 bg-background text-sm font-bold">
                                             <SelectValue placeholder="Choose a teacher..." />
                                         </SelectTrigger>
                                         <SelectContent className="rounded-2xl border-2 border-border/40">
-                                            {availableTeachers.length === 0 ? (
-                                                <div className="p-4 text-center text-xs text-muted-foreground italic">No allocated tutors found for this student. Assign a tutor in Student Directory first.</div>
-                                            ) : (
-                                                availableTeachers.map((t) => (
-                                                    <SelectItem key={t.id} value={t.id} className="rounded-xl mt-1">{t.full_name || t.email}</SelectItem>
-                                                ))
-                                            )}
+                                            {teachers.map((t) => (
+                                                <SelectItem key={t.id} value={t.id} className="rounded-xl mt-1">{t.full_name || t.email}</SelectItem>
+                                            ))}
                                         </SelectContent>
                                     </Select>
                                 </div>
@@ -507,19 +466,15 @@ export function ManageSchedulesDialog({ initialSchedule, trigger, onSuccess }: M
                                         <SelectValue placeholder="Choose a student..." />
                                     </SelectTrigger>
                                     <SelectContent className="rounded-2xl border-2 border-border/40">
-                                        {availableStudents.length === 0 ? (
-                                            <div className="p-4 text-center text-xs text-muted-foreground italic">No students allocated to this tutor.</div>
-                                        ) : (
-                                            availableStudents.map((s) => {
-                                                const { studentId } = parseStudentIdAndMobile(s.custom_student_id);
-                                                const displayId = studentId ? ` [ID: ${studentId}]` : "";
-                                                return (
-                                                    <SelectItem key={s.id} value={s.id} className="rounded-xl mt-1">
-                                                        {s.full_name}{displayId}
-                                                    </SelectItem>
-                                                );
-                                            })
-                                        )}
+                                        {assignedStudents.map((s) => {
+                                            const { studentId } = parseStudentIdAndMobile(s.custom_student_id);
+                                            const displayId = studentId ? ` [ID: ${studentId}]` : "";
+                                            return (
+                                                <SelectItem key={s.id} value={s.id} className="rounded-xl mt-1">
+                                                    {s.full_name}{displayId}
+                                                </SelectItem>
+                                            );
+                                        })}
                                     </SelectContent>
                                 </Select>
                             </div>
