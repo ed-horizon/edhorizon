@@ -1,5 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getBatchOnlyStudentIdsForTeacher } from "./batch-status";
+import { createAdminClient } from "./supabase/admin";
+
+function getReadClient(fallback: SupabaseClient): SupabaseClient {
+    if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        return createAdminClient();
+    }
+    return fallback;
+}
 
 /**
  * Fetch the subset of candidate student IDs who belong strictly to cohort batches
@@ -14,24 +22,36 @@ export async function fetchBatchOnlyStudentIds(
         return new Set();
     }
 
-    const { data: teacherBatches, error: batchError } = await supabase
+    const client = getReadClient(supabase);
+
+    const { data: teacherBatches, error: batchError } = await client
         .from("batches")
         .select("id")
         .eq("teacher_id", teacherId);
 
-    if (batchError || !teacherBatches || teacherBatches.length === 0) {
+    if (batchError) {
+        console.error("fetchBatchOnlyStudentIds batches error:", batchError);
+        return new Set();
+    }
+
+    if (!teacherBatches || teacherBatches.length === 0) {
         return new Set();
     }
 
     const batchIds = teacherBatches.map((b: { id: string }) => b.id);
-    const { data: enrollments, error: enrollError } = await supabase
+    const { data: enrollments, error: enrollError } = await client
         .from("batch_enrollments")
         .select("student_id")
         .in("batch_id", batchIds)
         .in("student_id", candidateStudentIds)
         .neq("status", "dropped");
 
-    if (enrollError || !enrollments || enrollments.length === 0) {
+    if (enrollError) {
+        console.error("fetchBatchOnlyStudentIds enrollments error:", enrollError);
+        return new Set();
+    }
+
+    if (!enrollments || enrollments.length === 0) {
         return new Set();
     }
 
@@ -40,13 +60,13 @@ export async function fetchBatchOnlyStudentIds(
     );
 
     const [{ data: activeSchedules }, { data: liveClasses }] = await Promise.all([
-        supabase
+        client
             .from("class_schedules")
             .select("student_id")
             .eq("teacher_id", teacherId)
             .eq("status", "active")
             .in("student_id", batchStudentIds),
-        supabase
+        client
             .from("live_classes")
             .select("student_id")
             .eq("teacher_id", teacherId)
