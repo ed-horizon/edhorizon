@@ -1,16 +1,50 @@
 'use server';
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
 import { getIstDayUtcBounds } from "@/lib/holidays";
 import { calculateBatchSchedule } from "@/lib/batch-schedule";
+import { computeBatchSessionProgress, deriveBatchStatus } from "@/lib/batch-status";
 
 function getAdmin() {
     if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
         return createAdminClient();
     }
     return null;
+}
+
+async function syncBatchStatus(admin: SupabaseClient, batchId: string) {
+    const { data: batch } = await admin
+        .from('batches')
+        .select('status, course_duration_days, batch_sessions(status)')
+        .eq('id', batchId)
+        .single();
+
+    if (!batch) return;
+
+    const nextStatus = deriveBatchStatus({
+        currentStatus: batch.status,
+        sessions: batch.batch_sessions || [],
+        courseDurationDays: batch.course_duration_days,
+    });
+
+    if (nextStatus !== batch.status) {
+        await admin
+            .from('batches')
+            .update({ status: nextStatus, updated_at: new Date().toISOString() })
+            .eq('id', batchId);
+    }
+}
+
+function revalidateBatchViews(batchId?: string) {
+    revalidatePath('/batches');
+    if (batchId) {
+        revalidatePath(`/batches/${batchId}`);
+    }
+    revalidatePath('/teacher');
+    revalidatePath('/student');
 }
 
 export type BatchStatus = 'upcoming' | 'ongoing' | 'completed' | 'cancelled';
@@ -45,6 +79,7 @@ export interface BatchSummary {
     enrolled_count: number;
     total_sessions: number;
     completed_sessions: number;
+    cancelled_sessions: number;
     total_expected_fees: number;
     total_collected_fees: number;
 }
@@ -119,7 +154,7 @@ export async function getBatches(filters?: { status?: string; teacherId?: string
 
         const totalExpected = enrollments.reduce((sum: number, e: any) => sum + Number(e.course_fee || 0), 0);
         const totalCollected = enrollments.reduce((sum: number, e: any) => sum + Number(e.paid_amount || 0), 0);
-        const completedSessions = sessions.filter((s: any) => s.status === 'completed').length;
+        const progress = computeBatchSessionProgress(sessions, b.course_duration_days);
 
         return {
             id: b.id,
@@ -143,8 +178,9 @@ export async function getBatches(filters?: { status?: string; teacherId?: string
             created_at: b.created_at,
             teacher: b.teacher || null,
             enrolled_count: enrollments.length,
-            total_sessions: sessions.length,
-            completed_sessions: completedSessions,
+            total_sessions: progress.totalSessions,
+            completed_sessions: progress.completedSessions,
+            cancelled_sessions: progress.cancelledSessions,
             total_expected_fees: totalExpected,
             total_collected_fees: totalCollected,
         } as BatchSummary;
@@ -368,6 +404,8 @@ export async function getBatchById(batchId: string) {
     const totalCollected = cleanEnrollments.reduce((sum, e) => sum + e.paid_amount, 0);
     const pendingReceivables = Math.max(0, totalExpected - totalCollected);
 
+    const sessionProgress = computeBatchSessionProgress(cleanSessions, batch.course_duration_days);
+
     return {
         ...batch,
         agreed_tutor_payout: Number(batch.agreed_tutor_payout || 0),
@@ -379,8 +417,9 @@ export async function getBatchById(batchId: string) {
         stats: {
             enrolled_count: cleanEnrollments.length,
             capacity: batch.capacity,
-            total_sessions: cleanSessions.length,
-            completed_sessions: cleanSessions.filter(s => s.status === 'completed').length,
+            total_sessions: sessionProgress.totalSessions,
+            completed_sessions: sessionProgress.completedSessions,
+            cancelled_sessions: sessionProgress.cancelledSessions,
             total_expected_fees: totalExpected,
             total_collected_fees: totalCollected,
             pending_receivables: pendingReceivables,
@@ -488,8 +527,8 @@ export async function generateBatchSessionsAction(batchId: string) {
         userId: user.id
     });
 
-    revalidatePath('/batches');
-    revalidatePath(`/batches/${batchId}`);
+    await syncBatchStatus(admin, batch.id);
+    revalidateBatchViews(batchId);
     return { success: true };
 }
 
@@ -643,8 +682,10 @@ export async function updateBatch(batchId: string, data: Partial<{
         return { success: false, error: error.message };
     }
 
-    revalidatePath('/batches');
-    revalidatePath(`/batches/${batchId}`);
+    if (data.status === undefined) {
+        await syncBatchStatus(admin, batchId);
+    }
+    revalidateBatchViews(batchId);
     return { success: true };
 }
 
@@ -867,7 +908,8 @@ export async function createBatchSession(batchId: string, data: {
         return { success: false, error: error.message };
     }
 
-    revalidatePath(`/batches/${batchId}`);
+    await syncBatchStatus(admin, batchId);
+    revalidateBatchViews(batchId);
     return { success: true };
 }
 
@@ -937,7 +979,8 @@ export async function updateBatchSessionStatus(
         return { success: false, error: error.message };
     }
 
-    revalidatePath(`/batches/${batchId}`);
+    await syncBatchStatus(admin, batchId);
+    revalidateBatchViews(batchId);
     return { success: true };
 }
 
@@ -962,7 +1005,8 @@ export async function deleteBatchSession(sessionId: string, batchId: string) {
         return { success: false, error: error.message };
     }
 
-    revalidatePath(`/batches/${batchId}`);
+    await syncBatchStatus(admin, batchId);
+    revalidateBatchViews(batchId);
     return { success: true };
 }
 
@@ -1604,6 +1648,7 @@ export async function getStudentEnrolledBatches(studentId?: string) {
                 id,
                 name,
                 course_name,
+                course_duration_days,
                 schedule_description,
                 meeting_link,
                 status,
@@ -1665,6 +1710,8 @@ export async function getStudentEnrolledBatches(studentId?: string) {
             };
         });
 
+        const progress = computeBatchSessionProgress(sessions, b.course_duration_days);
+
         return {
             batch_id: e.batch_id,
             course_fee: Number(e.course_fee || 0),
@@ -1673,10 +1720,14 @@ export async function getStudentEnrolledBatches(studentId?: string) {
             id: b.id,
             name: b.name,
             course_name: b.course_name,
+            course_duration_days: b.course_duration_days || null,
             schedule_description: b.schedule_description,
             meeting_link: b.meeting_link,
             status: b.status,
             teacher: b.teacher,
+            total_sessions: progress.totalSessions,
+            completed_sessions: progress.completedSessions,
+            cancelled_sessions: progress.cancelledSessions,
             sessions,
             learning_content: learningContent
         };
@@ -1855,7 +1906,7 @@ export async function getTeacherAssignedBatches(teacherId?: string) {
 
     return batches.map((b: any) => {
         const sessions = b.batch_sessions || [];
-        const completedCount = sessions.filter((s: any) => s.status === 'completed').length;
+        const progress = computeBatchSessionProgress(sessions, b.course_duration_days);
         return {
             id: b.id,
             name: b.name,
@@ -1867,8 +1918,9 @@ export async function getTeacherAssignedBatches(teacherId?: string) {
             schedule_description: b.schedule_description,
             meeting_link: b.meeting_link,
             status: b.status as BatchStatus,
-            total_sessions: sessions.length,
-            completed_sessions: completedCount,
+            total_sessions: progress.totalSessions,
+            completed_sessions: progress.completedSessions,
+            cancelled_sessions: progress.cancelledSessions,
             content_count: (b.batch_learning_content || []).length
         };
     });
