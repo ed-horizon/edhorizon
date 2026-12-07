@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 import { ManageHolidaysDialog } from "@/components/features/holidays/ManageHolidaysDialog"
 import { formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, getEpochMs, getIstDateTimeParts, getLocalDateKey, formatDateTimeInZone } from "@/lib/utils"
+import { formatBatchStatusLabel } from "@/lib/batch-status"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -91,6 +92,7 @@ interface TeacherDashboardClientProps {
         status: string;
         total_sessions: number;
         completed_sessions: number;
+        cancelled_sessions?: number;
         content_count: number;
     }>;
 }
@@ -954,9 +956,10 @@ export function TeacherDashboardClient({
                                                     <Badge className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${
                                                         batch.status === 'ongoing' ? 'bg-emerald-500/15 text-emerald-600 border border-emerald-500/30' :
                                                         batch.status === 'completed' ? 'bg-blue-500/15 text-blue-600 border border-blue-500/30' :
+                                                        batch.status === 'cancelled' ? 'bg-rose-500/15 text-rose-600 border border-rose-500/30' :
                                                         'bg-amber-500/15 text-amber-600 border border-amber-500/30'
                                                     }`}>
-                                                        {batch.status}
+                                                        {formatBatchStatusLabel(batch.status)}
                                                     </Badge>
                                                 </div>
 
@@ -979,6 +982,7 @@ export function TeacherDashboardClient({
                                                         <span className="text-[9px] uppercase tracking-wider text-muted-foreground block font-bold">Sessions</span>
                                                         <span className="font-bold text-foreground">
                                                             {batch.completed_sessions} / {batch.total_sessions} Done
+                                                            {(batch.cancelled_sessions || 0) > 0 ? ` (${batch.cancelled_sessions} cancelled)` : ''}
                                                         </span>
                                                     </div>
                                                     <div className="p-2 rounded-xl bg-muted/30">
