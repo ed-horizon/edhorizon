@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
 import { redirect } from "next/navigation";
 import { getIstDateTimeParts, getIstMonthUtcBounds } from "@/lib/utils";
+import { fetchBatchOnlyStudentIds } from "@/lib/teacher-batch-filter";
 
 export async function getTeacherCapsules() {
     noStore();
@@ -79,11 +80,16 @@ export async function getTeacherStats() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { students: 0, capsules: 0, hours: 0, monthlyClassCount: 0 };
 
-    // 1. Active Students assigned to this teacher
-    const { count: studentCount } = await supabase
+    // 1. Active 1:1 Students assigned to this teacher (excluding batch-only enrollments)
+    const { data: assignedRows } = await supabase
         .from('student_details')
-        .select('*', { count: 'exact', head: true })
-        .eq('assigned_teacher_id', user.id);
+        .select('id')
+        .or(`assigned_teacher_id.eq.${user.id},assigned_teacher_id_2.eq.${user.id},assigned_teacher_id_3.eq.${user.id},assigned_teacher_id_4.eq.${user.id},assigned_teacher_id_5.eq.${user.id}`)
+        .neq('status', 'inactive');
+
+    const assignedIds = (assignedRows || []).map((r: { id: string }) => r.id);
+    const batchOnlyStudentIds = await fetchBatchOnlyStudentIds(supabase, user.id, assignedIds);
+    const studentCount = assignedIds.filter((id: string) => !batchOnlyStudentIds.has(id)).length;
 
     // 2. Total Capsules created by this teacher
     const { count: capsuleCount } = await supabase

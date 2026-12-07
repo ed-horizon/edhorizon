@@ -29,6 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { BatchSummary, createBatch } from "@/app/(dashboard)/batches/actions";
 import { calculateBatchSchedule } from "@/lib/batch-schedule";
+import { formatBatchStatusLabel } from "@/lib/batch-status";
 import { cn } from "@/lib/utils";
 
 interface BatchesListClientProps {
@@ -177,7 +178,7 @@ export default function BatchesListClient({ initialBatches, tutors, userRole }: 
             case 'ongoing':
                 return <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">Ongoing</Badge>;
             case 'completed':
-                return <Badge variant="outline" className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30">Completed</Badge>;
+                return <Badge variant="outline" className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30">{formatBatchStatusLabel('completed')}</Badge>;
             case 'cancelled':
                 return <Badge variant="outline" className="bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30">Cancelled</Badge>;
             default:
@@ -648,6 +649,11 @@ export default function BatchesListClient({ initialBatches, tutors, userRole }: 
                                             <span className="font-semibold text-foreground">
                                                 {batch.completed_sessions} / {batch.total_sessions} completed
                                             </span>
+                                            {batch.cancelled_sessions > 0 && (
+                                                <span className="text-[10px] text-rose-500 dark:text-rose-400 block mt-0.5">
+                                                    {batch.cancelled_sessions} cancelled
+                                                </span>
+                                            )}
                                         </div>
                                         <div className="p-2 rounded-lg bg-background/50 border border-border/40">
                                             <span className="text-[10px] uppercase font-bold text-muted-foreground block">Revenue</span>

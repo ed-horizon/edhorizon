@@ -63,6 +63,7 @@ import {
     uploadBatchFile,
     generateBatchSessionsAction
 } from "@/app/(dashboard)/batches/actions";
+import { formatBatchStatusLabel } from "@/lib/batch-status";
 import { calculateBatchSchedule } from "@/lib/batch-schedule";
 import { cn, ensureAbsoluteUrl } from "@/lib/utils";
 
@@ -690,7 +691,7 @@ export default function BatchDetailClient({
             case 'ongoing':
                 return <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">Ongoing</Badge>;
             case 'completed':
-                return <Badge variant="outline" className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30">Completed</Badge>;
+                return <Badge variant="outline" className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30">{formatBatchStatusLabel('completed')}</Badge>;
             case 'cancelled':
                 return <Badge variant="outline" className="bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30">Cancelled</Badge>;
             default:
@@ -984,7 +985,8 @@ export default function BatchDetailClient({
                                     {batch.stats.completed_sessions} / {batch.stats.total_sessions}
                                 </div>
                                 <p className="text-xs text-muted-foreground">
-                                    Conducted sessions vs planned cohort syllabus classes.
+                                    Conducted sessions vs active cohort classes
+                                    {batch.stats.cancelled_sessions > 0 ? ` (${batch.stats.cancelled_sessions} cancelled)` : ""}.
                                 </p>
                                 <div className="pt-2">
                                     <Button variant="outline" size="sm" onClick={() => setActiveTab("sessions")} className="w-full text-xs">
