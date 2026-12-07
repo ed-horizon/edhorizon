@@ -19,6 +19,7 @@ import {
     FileText
 } from "lucide-react";
 import { ensureAbsoluteUrl } from "@/lib/utils";
+import { computeBatchSessionProgress, formatBatchStatusLabel } from "@/lib/batch-status";
 
 interface StudentBatchClassesCardProps {
     enrolledBatches: any[];
@@ -69,7 +70,7 @@ export default function StudentBatchClassesCard({ enrolledBatches }: StudentBatc
                     const upcomingSessions = sessions.filter((s: any) => 
                         s.status === 'scheduled' || s.status === 'rescheduled'
                     );
-                    const completedSessions = sessions.filter((s: any) => s.status === 'completed');
+                    const progress = computeBatchSessionProgress(sessions, batch.course_duration_days);
                     const nextSession = upcomingSessions[0];
                     const materials = batch.learning_content || [];
 
@@ -84,6 +85,17 @@ export default function StudentBatchClassesCard({ enrolledBatches }: StudentBatc
                                         <Badge variant="outline" className="text-[10px] font-mono bg-muted/40">
                                             {batch.course_name}
                                         </Badge>
+                                        <Badge variant="outline" className={`text-[10px] font-semibold ${
+                                            batch.status === 'completed'
+                                                ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30'
+                                                : batch.status === 'ongoing'
+                                                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                                                : batch.status === 'cancelled'
+                                                ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                                                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                                        }`}>
+                                            {formatBatchStatusLabel(batch.status)}
+                                        </Badge>
                                         <Badge variant="outline" className={
                                             batch.fee_status === 'paid' 
                                                 ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px]"
@@ -92,7 +104,8 @@ export default function StudentBatchClassesCard({ enrolledBatches }: StudentBatc
                                             Fee: {batch.fee_status === 'paid' ? 'Paid' : 'Pending'}
                                         </Badge>
                                         <Badge variant="secondary" className="text-[10px]">
-                                            {completedSessions.length} / {sessions.length} Classes Completed
+                                            {progress.completedSessions} / {progress.totalSessions} Classes Completed
+                                            {progress.cancelledSessions > 0 ? ` (${progress.cancelledSessions} cancelled)` : ''}
                                         </Badge>
                                     </div>
                                     <h3 className="text-lg font-bold text-foreground mt-1.5">{batch.name}</h3>
@@ -166,7 +179,11 @@ export default function StudentBatchClassesCard({ enrolledBatches }: StudentBatc
                             ) : (
                                 <div className="p-3 rounded-xl bg-muted/40 text-xs text-muted-foreground flex items-center gap-2">
                                     <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
-                                    <span>All scheduled sessions for this batch have been conducted.</span>
+                                    <span>
+                                        {batch.status === 'completed'
+                                            ? 'Course Completed! All classes for this batch have been conducted.'
+                                            : 'All scheduled sessions for this batch have been conducted.'}
+                                    </span>
                                 </div>
                             )}
 

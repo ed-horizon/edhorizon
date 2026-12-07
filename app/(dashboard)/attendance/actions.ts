@@ -15,6 +15,7 @@ import {
     headR2Object,
 } from "@/lib/r2";
 import { executeFinalizeClassSession } from "@/lib/attendance-finalize";
+import { fetchBatchOnlyStudentIds } from "@/lib/teacher-batch-filter";
 
 const MAX_R2_FILE_SIZE = 20 * 1024 * 1024;
 const ALLOWED_R2_MIME_TYPES = new Set([
@@ -481,8 +482,16 @@ export async function getAssignedStudents() {
     if (error) throw error;
     if (!studentsData || studentsData.length === 0) return [];
 
+    const batchOnlyStudentIds = await fetchBatchOnlyStudentIds(
+        supabase,
+        user.id,
+        studentsData.map(d => d.id)
+    );
+    const filteredStudentsData = studentsData.filter(d => !batchOnlyStudentIds.has(d.id));
+    if (filteredStudentsData.length === 0) return [];
+
     // Fetch profiles separately to avoid PostgREST relationship issues
-    const studentIds = studentsData.map(d => d.id);
+    const studentIds = filteredStudentsData.map(d => d.id);
     const { data: profiles, error: profileError } = await supabase
         .from('profiles')
         .select('id, full_name, email')
@@ -507,7 +516,7 @@ export async function getAssignedStudents() {
         activeSchedules?.map(s => [s.student_id, s]) || []
     );
 
-    return studentsData.map((d: {
+    return filteredStudentsData.map((d: {
         id: string;
         custom_student_id?: string | null;
         preferred_time?: string | null;
