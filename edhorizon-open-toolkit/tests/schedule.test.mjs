@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {localToUtc,localTime,weeklySessions,overlaps,findConflicts} from '../schedule/index.mjs';
+test('IST to New York crosses day',()=>{const t=localToUtc('2026-12-19','07:00','Asia/Kolkata');assert.equal(t,'2026-12-19T01:30:00.000Z');assert.deepEqual(localTime(t,'America/New_York'),{date:'2026-12-18',time:'20:30',zone:'America/New_York'});});
+test('recurrence preserves local time across DST',()=>{const a=weeklySessions({date:'2026-03-01',time:'09:00',zone:'America/New_York',count:2,durationMinutes:60});assert.equal(a[0].start,'2026-03-01T14:00:00.000Z');assert.equal(a[1].start,'2026-03-08T13:00:00.000Z');assert.equal(a[1].end,'2026-03-08T14:00:00.000Z');});
+test('rejects spring gap',()=>assert.throws(()=>localToUtc('2026-03-08','02:30','America/New_York'),/does not exist/));
+test('handles repeated local time explicitly',()=>{const a=['2026-11-01','01:30','America/New_York'];assert.throws(()=>localToUtc(...a),/Ambiguous/);assert.equal(localToUtc(...a,'earlier'),'2026-11-01T05:30:00.000Z');assert.equal(localToUtc(...a,'later'),'2026-11-01T06:30:00.000Z');});
+test('rejects bad dates and zones',()=>{assert.throws(()=>localToUtc('2026-02-30','10:00','UTC'));assert.throws(()=>localToUtc('2026-02-28','10:00','Mars/Base'));});
+test('half-open conflict boundaries',()=>{const a={start:'2026-01-01T09:00Z',end:'2026-01-01T10:00Z'},b={start:'2026-01-01T10:00Z',end:'2026-01-01T11:00Z'},c={start:'2026-01-01T09:30Z',end:'2026-01-01T10:30Z'};assert.equal(overlaps(a,b),false);assert.deepEqual(findConflicts([a,b,c]),[[0,2],[1,2]]);});
+test('rejects inverted and offset-free intervals',()=>{assert.throws(()=>findConflicts([{start:'2026-01-01T10:00Z',end:'2026-01-01T09:00Z'}]));assert.throws(()=>localTime('2026-01-01T09:00','UTC'));});
