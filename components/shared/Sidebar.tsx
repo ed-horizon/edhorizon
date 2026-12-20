@@ -12,7 +12,7 @@ import { createClient } from "@/lib/supabase/client";
 import { signOut } from "@/app/(auth)/login/actions";
 import StaffShiftToggle from "@/components/shared/StaffShiftToggle";
 
-export default function Sidebar() {
+export default function Sidebar({ gamesEnabled = false }: { gamesEnabled?: boolean }) {
     const pathname = usePathname();
     const [user, setUser] = useState<any>(null);
     const [role, setRole] = useState("student");
@@ -40,7 +40,11 @@ export default function Sidebar() {
         getUser();
     }, [supabase]);
 
-    const filteredNav = NAV_ITEMS.filter((item) => item.roles.includes(role));
+    const filteredNav = NAV_ITEMS.filter(
+        (item) =>
+            item.roles.includes(role) &&
+            ((item as { feature?: string }).feature !== "games" || gamesEnabled)
+    );
 
     if (!user) return null;
 

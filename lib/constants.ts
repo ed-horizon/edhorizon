@@ -11,6 +11,7 @@ import {
     Briefcase,
     UsersRound,
     CalendarDays,
+    Gamepad2,
     Layers
 } from "lucide-react";
 
@@ -75,6 +76,13 @@ export const NAV_ITEMS = [
         href: "/student/learn",
         icon: BookOpen,
         roles: ["student", "parent"],
+    },
+    {
+        title: "Games",
+        href: "/games",
+        icon: Gamepad2,
+        roles: ["student", "parent", "teacher", "admin", "super_admin"],
+        feature: "games",
     },
     {
         title: "Dashboard",

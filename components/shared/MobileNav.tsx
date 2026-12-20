@@ -12,7 +12,7 @@ import { signOut } from "@/app/(auth)/login/actions"
 import Link from "next/link"
 import StaffShiftToggle from "@/components/shared/StaffShiftToggle"
 
-export function MobileNav() {
+export function MobileNav({ gamesEnabled = false }: { gamesEnabled?: boolean }) {
     const pathname = usePathname()
     const [user, setUser] = useState<any>(null)
     const [role, setRole] = useState("student")
@@ -41,7 +41,11 @@ export function MobileNav() {
         getUser()
     }, [supabase])
 
-    const filteredNav = NAV_ITEMS.filter((item) => item.roles.includes(role))
+    const filteredNav = NAV_ITEMS.filter(
+        (item) =>
+            item.roles.includes(role) &&
+            ((item as { feature?: string }).feature !== "games" || gamesEnabled)
+    )
 
     if (!user) return null
 

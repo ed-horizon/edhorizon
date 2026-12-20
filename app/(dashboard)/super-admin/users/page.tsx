@@ -2,7 +2,9 @@
 import { getUsers } from "./actions";
 import UserTable from "@/components/features/admin/UserTable";
 import CreateUserModal from "@/components/features/admin/CreateUserModal";
+import { TeacherGamesAccessCard } from "@/components/features/admin/TeacherGamesAccessCard";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { getAccessDirectory, getGamesViewer } from "@/lib/games/access";
 
 export default async function AdminUsersPage() {
     const { createClient } = await import("@/lib/supabase/server");
@@ -10,7 +12,10 @@ export default async function AdminUsersPage() {
     const { data: { user } } = await supabase.auth.getUser();
     const { data: profile } = await supabase.from('profiles').select('role').eq('id', user?.id || '').single();
     const currentUserRole = profile?.role || '';
-    const users = await getUsers();
+    const [users, gamesViewer] = await Promise.all([getUsers(), getGamesViewer()]);
+    const gamesDirectory = gamesViewer?.isAdmin
+        ? await getAccessDirectory(gamesViewer)
+        : { teachers: [], students: [] };
     console.log(">>> [DIAGNOSTIC] Logged in User:", user?.email, "| Role in DB:", profile?.role, "| Users Fetched count:", users?.length);
 
     return (
@@ -22,6 +27,10 @@ export default async function AdminUsersPage() {
                 </div>
                 <CreateUserModal />
             </div>
+
+            {gamesViewer?.isAdmin && (
+                <TeacherGamesAccessCard initialTeachers={gamesDirectory.teachers} />
+            )}
 
             <Card>
                 <CardHeader>
