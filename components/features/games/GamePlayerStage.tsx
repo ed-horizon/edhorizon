@@ -8,6 +8,8 @@ import {
     type BalloonPopConfig,
     type FrogHopperConfig,
     type LearningGame,
+    type MatchFollowingConfig,
+    type MathBalanceConfig,
     type MemoryMatchConfig,
     type MonsterSortConfig,
     type WordTrainConfig,
@@ -18,6 +20,8 @@ import { MonsterSortGame } from "./engines/MonsterSortGame";
 import { WordTrainGame } from "./engines/WordTrainGame";
 import { MemoryMatchGame } from "./engines/MemoryMatchGame";
 import { FrogHopperGame } from "./engines/FrogHopperGame";
+import { MathBalanceGame } from "./engines/MathBalanceGame";
+import { MatchFollowingGame } from "./engines/MatchFollowingGame";
 import { GameCelebration } from "./GameCelebration";
 
 interface GamePlayerStageProps {
@@ -197,6 +201,20 @@ export function GamePlayerStage({
                 {game.game_type === "frog_hopper" && (
                     <FrogHopperGame
                         config={game.config as FrogHopperConfig}
+                        liveMode={liveMode}
+                        onComplete={handleComplete}
+                    />
+                )}
+                {game.game_type === "math_balance" && (
+                    <MathBalanceGame
+                        config={game.config as MathBalanceConfig}
+                        liveMode={liveMode}
+                        onComplete={handleComplete}
+                    />
+                )}
+                {game.game_type === "match_following" && (
+                    <MatchFollowingGame
+                        config={game.config as MatchFollowingConfig}
                         liveMode={liveMode}
                         onComplete={handleComplete}
                     />

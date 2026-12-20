@@ -3,7 +3,9 @@ export type GameType =
     | "monster_sort"
     | "word_train"
     | "memory_match"
-    | "frog_hopper";
+    | "frog_hopper"
+    | "math_balance"
+    | "match_following";
 
 export interface BalloonPopRound {
     id: string;
@@ -76,12 +78,46 @@ export interface FrogHopperConfig {
     questions: FrogHopperQuestion[];
 }
 
+export interface MathBalanceBlock {
+    label: string;
+    value: number;
+}
+
+export interface MathBalanceRound {
+    id: string;
+    prompt: string;
+    leftBlocks: MathBalanceBlock[];
+    rightFixedBlocks: MathBalanceBlock[];
+    choices: MathBalanceBlock[];
+    showDots?: boolean;
+}
+
+export interface MathBalanceConfig {
+    theme?: "classic" | "seesaw" | "rocket";
+    rounds: MathBalanceRound[];
+}
+
+export interface MatchFollowingPair {
+    id: string;
+    left: string;
+    leftEmoji?: string;
+    right: string;
+    rightEmoji?: string;
+}
+
+export interface MatchFollowingConfig {
+    prompt?: string;
+    pairs: MatchFollowingPair[];
+}
+
 export type GameConfig =
     | BalloonPopConfig
     | MonsterSortConfig
     | WordTrainConfig
     | MemoryMatchConfig
-    | FrogHopperConfig;
+    | FrogHopperConfig
+    | MathBalanceConfig
+    | MatchFollowingConfig;
 
 export interface LearningGame {
     id: string;
@@ -203,6 +239,28 @@ export const GAME_TYPE_META: Record<GameType, GameTypeMeta> = {
         gradient: "from-lime-400 via-emerald-500 to-teal-600",
         badgeBg: "bg-lime-100 text-lime-900 border-lime-200",
         accentColor: "#22c55e",
+    },
+    math_balance: {
+        type: "math_balance",
+        name: "Math Balance Lab",
+        shortName: "Math Balance",
+        tagline: "Drop glowing blocks onto the scale to make both sides equal!",
+        bestFor: "Number bonds, arithmetic, fractions, money, units & algebra",
+        emoji: "⚖️",
+        gradient: "from-sky-400 via-indigo-400 to-rose-400",
+        badgeBg: "bg-sky-100 text-sky-900 border-sky-200",
+        accentColor: "#f27449",
+    },
+    match_following: {
+        type: "match_following",
+        name: "Spark Match",
+        shortName: "Match Pairs",
+        tagline: "Connect matching items across columns with glowing ribbons!",
+        bestFor: "All subjects: science, vocabulary, math formulas & languages",
+        emoji: "🔗",
+        gradient: "from-fuchsia-400 via-rose-400 to-amber-400",
+        badgeBg: "bg-rose-100 text-rose-900 border-rose-200",
+        accentColor: "#ec4899",
     },
 };
 
