@@ -97,3 +97,21 @@
         radial-gradient(52% 50% at 86% 68%, rgba(168, 218, 198, 0.75) 0%, transparent 60%),
         linear-gradient(150deg, #d7e8de 0%, #e7dcd0 52%, #f4fbf8 100%);
 }
+
+.game-art-math_balance {
+    background:
+        radial-gradient(70% 66% at 24% 26%, rgba(132, 188, 244, 0.8) 0%, transparent 64%),
+        radial-gradient(70% 64% at 78% 34%, rgba(247, 164, 132, 0.82) 0%, transparent 64%),
+        radial-gradient(64% 62% at 52% 88%, rgba(255, 249, 244, 0.96) 0%, transparent 62%),
+        radial-gradient(48% 50% at 88% 82%, rgba(212, 196, 242, 0.72) 0%, transparent 60%),
+        linear-gradient(148deg, #d6e8fb 0%, #fce1d4 54%, #fdf9f6 100%);
+}
+
+.game-art-match_following {
+    background:
+        radial-gradient(70% 65% at 22% 30%, rgba(242, 148, 198, 0.8) 0%, transparent 64%),
+        radial-gradient(72% 66% at 78% 30%, rgba(252, 194, 128, 0.82) 0%, transparent 64%),
+        radial-gradient(66% 64% at 50% 88%, rgba(255, 246, 250, 0.96) 0%, transparent 62%),
+        radial-gradient(50% 52% at 85% 76%, rgba(182, 166, 242, 0.72) 0%, transparent 60%),
+        linear-gradient(148deg, #f8d4e8 0%, #fde4ca 54%, #fff8fb 100%);
+}
