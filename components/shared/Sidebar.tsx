@@ -12,14 +12,37 @@ import { createClient } from "@/lib/supabase/client";
 import { signOut } from "@/app/(auth)/login/actions";
 import StaffShiftToggle from "@/components/shared/StaffShiftToggle";
 
-export default function Sidebar({ gamesEnabled = false }: { gamesEnabled?: boolean }) {
+export interface SidebarInitialUser {
+    id: string;
+    email: string;
+    role: string;
+    fullName: string;
+}
+
+export interface InitialShiftStatus {
+    active: boolean;
+    shift: { clock_in: string } | null;
+}
+
+export default function Sidebar({
+    gamesEnabled = false,
+    initialUser,
+    initialShift,
+}: {
+    gamesEnabled?: boolean;
+    initialUser?: SidebarInitialUser;
+    initialShift?: InitialShiftStatus;
+}) {
     const pathname = usePathname();
-    const [user, setUser] = useState<any>(null);
-    const [role, setRole] = useState("student");
-    const [fullName, setFullName] = useState("");
-    const supabase = createClient();
+    const [user, setUser] = useState<{ id: string; email?: string } | null>(
+        initialUser ? { id: initialUser.id, email: initialUser.email } : null
+    );
+    const [role, setRole] = useState(initialUser?.role || "student");
+    const [fullName, setFullName] = useState(initialUser?.fullName || "");
 
     useEffect(() => {
+        if (initialUser) return;
+        const supabase = createClient();
         const getUser = async () => {
             const { data: { user } } = await supabase.auth.getUser();
             if (user) {
@@ -38,7 +61,7 @@ export default function Sidebar({ gamesEnabled = false }: { gamesEnabled?: boole
             }
         };
         getUser();
-    }, [supabase]);
+    }, [initialUser]);
 
     const filteredNav = NAV_ITEMS.filter(
         (item) =>
@@ -97,7 +120,7 @@ export default function Sidebar({ gamesEnabled = false }: { gamesEnabled?: boole
             {/* Bottom Section: User & Profile */}
             <div className="mt-auto space-y-4 px-3 border-t border-white/5 pt-6 shrink-0">
                 {/* Staff Shift Toggle Card */}
-                <StaffShiftToggle role={role} isSidebar={true} />
+                <StaffShiftToggle role={role} isSidebar={true} initialShift={initialShift} />
 
                 <Link href="/settings" className="flex h-12 items-center gap-4 rounded-xl px-3 text-slate-400 hover:bg-white/5 hover:text-white transition-all">
                     <Settings className="h-6 w-6 shrink-0" />

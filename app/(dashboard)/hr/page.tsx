@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Users, CreditCard, Clock, AlertTriangle, ShieldAlert, Award, FileText, CheckCircle2, UsersRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getCachedProfile } from "@/lib/auth-cache";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
 import { AttendanceVerificationList } from "@/components/features/admin/AttendanceVerificationList";
@@ -17,33 +18,79 @@ import { HRLeavesQueue } from "@/components/features/hr/HRLeavesQueue";
 
 export default async function HRDashboard() {
     const supabase = await createClient();
-    const pendingClasses = await getPendingClassVerifications();
-    const completedClasses = await getAllCompletedClassLogs();
+    const now = new Date();
+    const { month: currentMonth, year: currentYear } = getIstDateTimeParts(now);
 
-    const { data: { user } } = await supabase.auth.getUser();
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('full_name, role')
-        .eq('id', user?.id || '')
-        .single();
-    const hrName = profile?.full_name || user?.email?.split('@')[0] || "HR";
+    // Run all independent HR dashboard queries in parallel
+    const [
+        profile,
+        pendingClasses,
+        completedClasses,
+        { data: staffDetailsList },
+        { data: rawRecentStaff },
+        { data: activeRun },
+        { data: rawAlertClasses },
+        { data: dbLeaveRequests },
+    ] = await Promise.all([
+        getCachedProfile(),
+        getPendingClassVerifications(),
+        getAllCompletedClassLogs(),
+        supabase.from('staff_details').select('status'),
+        supabase
+            .from('profiles')
+            .select('*, staff_details(*)')
+            .neq('role', 'student')
+            .order('created_at', { ascending: false }),
+        supabase
+            .from('payroll_runs')
+            .select('id, status')
+            .eq('month', currentMonth)
+            .eq('year', currentYear)
+            .single(),
+        supabase
+            .from('live_classes')
+            .select(`
+                id,
+                title,
+                scheduled_at,
+                student_id,
+                status,
+                tutor_joined_at,
+                tutor_joined_late,
+                teacher:profiles!teacher_id(
+                    full_name,
+                    staff_details (status)
+                ),
+                student:profiles!student_id(full_name)
+            `)
+            .in('status', ['scheduled', 'ongoing'])
+            .lt('scheduled_at', now.toISOString()),
+        supabase
+            .from('student_leaves')
+            .select(`
+                id,
+                start_date,
+                end_date,
+                reason,
+                status,
+                created_at,
+                student:profiles!student_id(full_name, role),
+                teacher:profiles!teacher_id(
+                    full_name,
+                    staff_details (status)
+                )
+            `)
+            .order('created_at', { ascending: false }),
+    ]);
+
+    const hrName = profile?.full_name || profile?.email?.split('@')[0] || "HR";
     const currentUserRole = profile?.role || 'student';
 
-    // 1. Fetch live staff stats
-    const { data: staffDetailsList } = await supabase
-        .from('staff_details')
-        .select('status');
-
+    // 1. Live staff stats
     const filteredStaffDetails = (staffDetailsList || []).filter((s: any) => {
         return currentUserRole === 'super_admin' || s.status !== 'locked';
     });
     const totalStaff = filteredStaffDetails.length;
-
-    const { data: rawRecentStaff } = await supabase
-        .from('profiles')
-        .select('*, staff_details(*)')
-        .neq('role', 'student')
-        .order('created_at', { ascending: false });
 
     const recentStaff = (rawRecentStaff || [])
         .filter((s: any) => {
@@ -52,17 +99,7 @@ export default async function HRDashboard() {
         })
         .slice(0, 4);
 
-    // 2. Fetch total payroll for current IST month
-    const now = new Date();
-    const { month: currentMonth, year: currentYear } = getIstDateTimeParts(now);
-
-    const { data: activeRun } = await supabase
-        .from('payroll_runs')
-        .select('id, status')
-        .eq('month', currentMonth)
-        .eq('year', currentYear)
-        .single();
-
+    // 2. Total payroll for current IST month
     let currentPayrollTotal = 0;
     if (activeRun) {
         const { data: payrollItems } = await supabase
@@ -75,27 +112,7 @@ export default async function HRDashboard() {
         }
     }
 
-    // 3. SCAN FOR MISSING ATTENDANCE & LATE CHECK-INS
-    // Query classes that are past start time and active
-    const { data: rawAlertClasses } = await supabase
-        .from('live_classes')
-        .select(`
-            id,
-            title,
-            scheduled_at,
-            student_id,
-            status,
-            tutor_joined_at,
-            tutor_joined_late,
-            teacher:profiles!teacher_id(
-                full_name,
-                staff_details (status)
-            ),
-            student:profiles!student_id(full_name)
-        `)
-        .in('status', ['scheduled', 'ongoing'])
-        .lt('scheduled_at', now.toISOString());
-
+    // 3. Missing attendance & late check-ins
     const missingAttendanceClasses = (rawAlertClasses || []).filter((c: any) => {
         const elapsed = now.getTime() - new Date(c.scheduled_at).getTime();
         if (elapsed < 24 * 60 * 60 * 1000) return false;
@@ -113,24 +130,7 @@ export default async function HRDashboard() {
         return teacherDetails?.status !== 'locked';
     });
 
-    // 4. Fetch leave requests from student_leaves
-    const { data: dbLeaveRequests } = await supabase
-        .from('student_leaves')
-        .select(`
-            id,
-            start_date,
-            end_date,
-            reason,
-            status,
-            created_at,
-            student:profiles!student_id(full_name, role),
-            teacher:profiles!teacher_id(
-                full_name,
-                staff_details (status)
-            )
-        `)
-        .order('created_at', { ascending: false });
-
+    // 4. Leave requests from student_leaves
     const filteredDbLeaveRequests = (dbLeaveRequests || []).filter((l: any) => {
         if (currentUserRole === 'super_admin') return true;
         const teacherDetails = Array.isArray(l.teacher?.staff_details) ? l.teacher?.staff_details[0] : l.teacher?.staff_details;

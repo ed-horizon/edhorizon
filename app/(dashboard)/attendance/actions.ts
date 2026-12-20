@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient } from "@/lib/supabase/server";
+import { getCachedProfile, getCachedUser } from "@/lib/auth-cache";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
 import { isAfter } from "date-fns";
@@ -394,15 +395,12 @@ export async function deleteR2UploadAction(
 
 export async function getLiveClasses() {
     noStore();
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const [supabase, user, profile] = await Promise.all([
+        createClient(),
+        getCachedUser(),
+        getCachedProfile(),
+    ]);
     if (!user) return [];
-
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
 
     let query = supabase
         .from('live_classes')
@@ -1585,15 +1583,13 @@ export async function getTeacherCompletedClasses(teacherId?: string) {
 
 export async function getAllCompletedClassLogs() {
     noStore();
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const [supabase, user, profile] = await Promise.all([
+        createClient(),
+        getCachedUser(),
+        getCachedProfile(),
+    ]);
     if (!user) return [];
 
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
     const currentUserRole = profile?.role || 'student';
 
     const fetchPage = (from: number, to: number) =>
@@ -1654,9 +1650,13 @@ export async function getAllCompletedClassLogs() {
         type StudentRow = NonNullable<Awaited<ReturnType<typeof fetchStudentsChunk>>['data']>[number];
         const studentMap: Record<string, StudentRow> = {};
         const CHUNK_SIZE = 200;
-
+        const chunks: string[][] = [];
         for (let i = 0; i < studentIds.length; i += CHUNK_SIZE) {
-            const { data: students } = await fetchStudentsChunk(studentIds.slice(i, i + CHUNK_SIZE));
+            chunks.push(studentIds.slice(i, i + CHUNK_SIZE));
+        }
+
+        const chunkResults = await Promise.all(chunks.map(chunk => fetchStudentsChunk(chunk)));
+        for (const { data: students } of chunkResults) {
             for (const s of students || []) {
                 studentMap[s.id] = s;
             }
@@ -1792,121 +1792,124 @@ export async function getAttendanceHistory(teacherId?: string) {
 
 export async function getStudentDashboardData() {
     noStore();
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const [supabase, user] = await Promise.all([
+        createClient(),
+        getCachedUser(),
+    ]);
     if (!user) return { todayClasses: [], upcomingClass: null, allCalendarClasses: [], homework: [], materials: [], details: null, attendanceHistory: [], completedClasses: [] };
 
-    // 1. Fetch live classes
-    const { data: classesData, error: classesError } = await supabase
-        .from('live_classes')
-        .select(`
-            *,
-            teacher:profiles!teacher_id(full_name)
-        `)
-        .eq('student_id', user.id)
-        .order('scheduled_at', { ascending: true });
+    // Run all 8 independent student dashboard queries in parallel
+    const [
+        { data: classesData, error: classesError },
+        { data: homeworkData },
+        { data: materialsData },
+        { data: detailsData },
+        { data: attendanceData },
+        { data: rescheduleRequests },
+        { data: leaveRequests },
+        { data: schedulesData },
+    ] = await Promise.all([
+        supabase
+            .from('live_classes')
+            .select(`
+                *,
+                teacher:profiles!teacher_id(full_name)
+            `)
+            .eq('student_id', user.id)
+            .order('scheduled_at', { ascending: true }),
+        supabase
+            .from('homework_assignments')
+            .select(`
+                *,
+                teacher:profiles!teacher_id(full_name)
+            `)
+            .eq('student_id', user.id)
+            .order('due_date', { ascending: true }),
+        supabase
+            .from('student_materials')
+            .select(`
+                *,
+                teacher:profiles!teacher_id(full_name)
+            `)
+            .eq('student_id', user.id)
+            .order('created_at', { ascending: false }),
+        supabase
+            .from('student_details')
+            .select(`
+                *,
+                assigned_teacher:profiles!student_details_assigned_teacher_id_fkey(full_name),
+                assigned_teacher_2:profiles!student_details_assigned_teacher_id_2_fkey(full_name),
+                assigned_teacher_3:profiles!student_details_assigned_teacher_id_3_fkey(full_name),
+                assigned_teacher_4:profiles!student_details_assigned_teacher_id_4_fkey(full_name),
+                assigned_teacher_5:profiles!student_details_assigned_teacher_id_5_fkey(full_name)
+            `)
+            .eq('id', user.id)
+            .maybeSingle(),
+        supabase
+            .from('student_attendance')
+            .select(`
+                *,
+                class:live_classes(title, scheduled_at, status, verification_status)
+            `)
+            .eq('student_id', user.id)
+            .order('created_at', { ascending: false }),
+        supabase
+            .from('reschedule_requests')
+            .select(`
+                *,
+                class:live_classes(title, scheduled_at),
+                teacher:profiles!teacher_id(full_name)
+            `)
+            .eq('student_id', user.id)
+            .order('created_at', { ascending: false }),
+        supabase
+            .from('student_leaves')
+            .select(`
+                *,
+                teacher:profiles!teacher_id(full_name)
+            `)
+            .eq('student_id', user.id)
+            .order('created_at', { ascending: false }),
+        supabase
+            .from('class_schedules')
+            .select('*')
+            .eq('student_id', user.id)
+            .eq('status', 'active')
+            .order('created_at', { ascending: false }),
+    ]);
 
     if (classesError) throw classesError;
 
-    // 2. Fetch active homework
-    const { data: homeworkData } = await supabase
-        .from('homework_assignments')
-        .select(`
-            *,
-            teacher:profiles!teacher_id(full_name)
-        `)
-        .eq('student_id', user.id)
-        .order('due_date', { ascending: true });
-
-    // Resolve R2 URLs for homework submissions and worksheets
-    const resolvedHomeworkData = homeworkData ? await Promise.all(homeworkData.map(async hw => {
-        let worksheetUrl = hw.worksheet_url;
-        if (!worksheetUrl && hw.description) {
-            const match = hw.description.match(/Attachment File:\s*(https?:\/\/[^\s\)\"\'\>]+)/i);
-            if (match) {
-                worksheetUrl = match[1];
+    // Resolve R2 URLs for homework and materials concurrently
+    const [resolvedHomeworkData, resolvedMaterialsData] = await Promise.all([
+        homeworkData ? Promise.all(homeworkData.map(async hw => {
+            let worksheetUrl = hw.worksheet_url;
+            if (!worksheetUrl && hw.description) {
+                const match = hw.description.match(/Attachment File:\s*(https?:\/\/[^\s\)\"\'\>]+)/i);
+                if (match) {
+                    worksheetUrl = match[1];
+                }
             }
-        }
-        return {
-            ...hw,
-            submission_url: await resolveR2Url(supabase, hw.submission_url),
-            worksheet_url: await resolveR2Url(supabase, worksheetUrl)
-        };
-    })) : [];
-
-    // 3. Fetch shared materials
-    const { data: materialsData } = await supabase
-        .from('student_materials')
-        .select(`
-            *,
-            teacher:profiles!teacher_id(full_name)
-        `)
-        .eq('student_id', user.id)
-        .order('created_at', { ascending: false });
-
-    // Resolve R2 URLs for uploaded materials
-    const resolvedMaterialsData = materialsData ? await Promise.all(materialsData.map(async mat => ({
-        ...mat,
-        file_url: await resolveR2Url(supabase, mat.file_url)
-    }))) : [];
-
-    // 4. Fetch student details (fees & billing info)
-    const { data: detailsData } = await supabase
-        .from('student_details')
-        .select(`
-            *,
-            assigned_teacher:profiles!student_details_assigned_teacher_id_fkey(full_name),
-            assigned_teacher_2:profiles!student_details_assigned_teacher_id_2_fkey(full_name),
-            assigned_teacher_3:profiles!student_details_assigned_teacher_id_3_fkey(full_name),
-            assigned_teacher_4:profiles!student_details_assigned_teacher_id_4_fkey(full_name),
-            assigned_teacher_5:profiles!student_details_assigned_teacher_id_5_fkey(full_name)
-        `)
-        .eq('id', user.id)
-        .maybeSingle();
-
-    // 5. Fetch attendance logs (strictly exclude rejected classes)
-    const { data: attendanceData } = await supabase
-        .from('student_attendance')
-        .select(`
-            *,
-            class:live_classes(title, scheduled_at, status, verification_status)
-        `)
-        .eq('student_id', user.id)
-        .order('created_at', { ascending: false });
+            const [submissionUrl, resolvedWorksheetUrl] = await Promise.all([
+                resolveR2Url(supabase, hw.submission_url),
+                resolveR2Url(supabase, worksheetUrl),
+            ]);
+            return {
+                ...hw,
+                submission_url: submissionUrl,
+                worksheet_url: resolvedWorksheetUrl
+            };
+        })) : Promise.resolve([]),
+        materialsData ? Promise.all(materialsData.map(async mat => ({
+            ...mat,
+            file_url: await resolveR2Url(supabase, mat.file_url)
+        }))) : Promise.resolve([]),
+    ]);
 
     const activeAttendanceHistory = (attendanceData || []).filter(a => 
         (a as any).class?.status !== 'rejected' && 
         (a as any).class?.verification_status !== 'rejected'
     );
-
-    // 6. Fetch reschedule requests
-    const { data: rescheduleRequests } = await supabase
-        .from('reschedule_requests')
-        .select(`
-            *,
-            class:live_classes(title, scheduled_at),
-            teacher:profiles!teacher_id(full_name)
-        `)
-        .eq('student_id', user.id)
-        .order('created_at', { ascending: false });
-
-    // 7. Fetch leave requests
-    const { data: leaveRequests } = await supabase
-        .from('student_leaves')
-        .select(`
-            *,
-            teacher:profiles!teacher_id(full_name)
-        `)
-        .eq('student_id', user.id)
-        .order('created_at', { ascending: false });
-
-    // Fetch active class schedule(s) for the student
-    const { data: schedulesData } = await supabase
-        .from('class_schedules')
-        .select('*')
-        .eq('student_id', user.id)
-        .eq('status', 'active')
-        .order('created_at', { ascending: false });
 
     const activeSchedule = schedulesData && schedulesData.length > 0 ? schedulesData[0] : null;
 
@@ -2128,65 +2131,78 @@ export async function getClassesForStudent(studentId: string) {
 
 export async function getStudentsWithClasses() {
     noStore();
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const [supabase, user, profile] = await Promise.all([
+        createClient(),
+        getCachedUser(),
+        getCachedProfile(),
+    ]);
     if (!user) return [];
 
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
     const currentUserRole = profile?.role || 'student';
 
-    // Fetch students with their profiles and details
-    const { data: students, error: studentsError } = await supabase
-        .from('profiles')
-        .select(`
-            id,
-            full_name,
-            email,
-            student_details!student_details_id_fkey (
-                grade_level,
-                monthly_fee,
-                monthly_fee_2,
-                monthly_fee_3,
-                monthly_fee_4,
-                monthly_fee_5,
-                status,
-                assigned_teacher_id,
-                preferred_meeting_link,
-                preferred_time,
-                classes_per_month,
-                custom_student_id,
-                subject_name_1,
-                subject_name_2,
-                classes_per_month_2,
-                subject_name_3,
-                classes_per_month_3,
-                subject_name_4,
-                classes_per_month_4,
-                subject_name_5,
-                classes_per_month_5,
-                assigned_teacher:profiles!student_details_assigned_teacher_id_fkey (
-                    staff_details (status)
-                ),
-                assigned_teacher_2:profiles!student_details_assigned_teacher_id_2_fkey (
-                    staff_details (status)
-                ),
-                assigned_teacher_3:profiles!student_details_assigned_teacher_id_3_fkey (
-                    staff_details (status)
-                ),
-                assigned_teacher_4:profiles!student_details_assigned_teacher_id_4_fkey (
-                    staff_details (status)
-                ),
-                assigned_teacher_5:profiles!student_details_assigned_teacher_id_5_fkey (
-                    staff_details (status)
+    // Fetch students, teachers, and active class schedules in parallel
+    const [
+        { data: students, error: studentsError },
+        { data: teachers },
+        { data: schedulesData },
+    ] = await Promise.all([
+        supabase
+            .from('profiles')
+            .select(`
+                id,
+                full_name,
+                email,
+                student_details!student_details_id_fkey (
+                    grade_level,
+                    monthly_fee,
+                    monthly_fee_2,
+                    monthly_fee_3,
+                    monthly_fee_4,
+                    monthly_fee_5,
+                    status,
+                    assigned_teacher_id,
+                    preferred_meeting_link,
+                    preferred_time,
+                    classes_per_month,
+                    custom_student_id,
+                    subject_name_1,
+                    subject_name_2,
+                    classes_per_month_2,
+                    subject_name_3,
+                    classes_per_month_3,
+                    subject_name_4,
+                    classes_per_month_4,
+                    subject_name_5,
+                    classes_per_month_5,
+                    assigned_teacher:profiles!student_details_assigned_teacher_id_fkey (
+                        staff_details (status)
+                    ),
+                    assigned_teacher_2:profiles!student_details_assigned_teacher_id_2_fkey (
+                        staff_details (status)
+                    ),
+                    assigned_teacher_3:profiles!student_details_assigned_teacher_id_3_fkey (
+                        staff_details (status)
+                    ),
+                    assigned_teacher_4:profiles!student_details_assigned_teacher_id_4_fkey (
+                        staff_details (status)
+                    ),
+                    assigned_teacher_5:profiles!student_details_assigned_teacher_id_5_fkey (
+                        staff_details (status)
+                    )
                 )
-            )
-        `)
-        .eq('role', 'student')
-        .order('full_name', { ascending: true });
+            `)
+            .eq('role', 'student')
+            .order('full_name', { ascending: true }),
+        supabase
+            .from('profiles')
+            .select('id, full_name')
+            .eq('role', 'teacher'),
+        supabase
+            .from('class_schedules')
+            .select('*')
+            .eq('status', 'active')
+            .order('created_at', { ascending: false }),
+    ]);
 
     if (studentsError) {
         console.error("getStudentsWithClasses error:", studentsError);
@@ -2213,21 +2229,7 @@ export async function getStudentsWithClasses() {
         return !isAnyTeacherLocked;
     });
 
-
-    // Fetch all teachers for mapping/reference
-    const { data: teachers } = await supabase
-        .from('profiles')
-        .select('id, full_name')
-        .eq('role', 'teacher');
-
     const teacherMap = Object.fromEntries(teachers?.map(t => [t.id, t.full_name]) || []);
-
-    // Fetch all active class schedules
-    const { data: schedulesData } = await supabase
-        .from('class_schedules')
-        .select('*')
-        .eq('status', 'active')
-        .order('created_at', { ascending: false });
 
     // Group schedules by student_id
     const schedulesByStudent: Record<string, NonNullable<typeof schedulesData>> = {};
