@@ -11,7 +11,8 @@ import {
     Briefcase,
     UsersRound,
     CalendarDays,
-    Gamepad2
+    Gamepad2,
+    Layers
 } from "lucide-react";
 
 export const ROLE_REDIRECTS = {
@@ -27,6 +28,12 @@ export const ROLE_REDIRECTS = {
 };
 
 export const NAV_ITEMS = [
+    {
+        title: "Batch Classes",
+        href: "/batches",
+        icon: Layers,
+        roles: ["super_admin", "admin", "operations"],
+    },
     {
         title: "Operations",
         href: "/operations",
@@ -90,6 +97,12 @@ export const NAV_ITEMS = [
         roles: ["teacher"],
     },
     {
+        title: "My Availability",
+        href: "/teacher/availability",
+        icon: CalendarDays,
+        roles: ["teacher"],
+    },
+    {
         title: "Dashboard",
         href: "/super-admin",
         icon: LayoutDashboard,
@@ -135,7 +148,13 @@ export const NAV_ITEMS = [
         title: "Staff & Payroll",
         href: "/hr",
         icon: Briefcase,
-        roles: ["hr", "super_admin"],
+        roles: ["hr", "super_admin", "admin"],
+    },
+    {
+        title: "HR Pipeline",
+        href: "/hr/pipeline",
+        icon: UsersRound,
+        roles: ["hr", "super_admin", "admin"],
     },
     {
         title: "Staff Directory",

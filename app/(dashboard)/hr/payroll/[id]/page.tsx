@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { PayrollItemsManager } from "@/components/features/hr/PayrollItemsManager";
+import { getIstMonthUtcBounds } from "@/lib/utils";
 
 type StaffDetails = {
     hourly_rate?: number | null;
@@ -60,9 +61,8 @@ export default async function PayrollRunDetails({ params }: { params: { id: stri
         return <div className="p-12 text-center text-muted-foreground italic">Payroll Run not found.</div>;
     }
 
-    // 2. Fetch verified live classes for this run's month/year using canonical UTC month bounds
-    const startOfMonth = new Date(Date.UTC(run.year, run.month - 1, 1, 0, 0, 0, 0)).toISOString();
-    const startOfNextMonth = new Date(Date.UTC(run.year, run.month, 1, 0, 0, 0, 0)).toISOString();
+    // 2. Fetch verified live classes for this run's month/year using canonical IST month bounds
+    const { startUtcIso: startOfMonth, endUtcIso: startOfNextMonth } = getIstMonthUtcBounds(run.year, run.month);
 
     const { data: verifiedClasses } = await supabase
         .from('live_classes')

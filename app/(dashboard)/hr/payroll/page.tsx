@@ -7,7 +7,7 @@ import { CreditCard, Clock, CheckCircle2, AlertCircle, Calendar, Users, FileText
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { format } from "date-fns";
+import { getIstDateTimeParts, getIstMonthUtcBounds, formatDateTimeInZone, IST_TIMEZONE } from "@/lib/utils";
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -23,10 +23,8 @@ export default async function PayrollManagement() {
         .order('year', { ascending: false })
         .order('month', { ascending: false });
 
-    // 2. Fetch current month metrics
-    const now = new Date();
-    const currentMonth = now.getMonth() + 1;
-    const currentYear = now.getFullYear();
+    // 2. Fetch current month metrics in IST
+    const { month: currentMonth, year: currentYear } = getIstDateTimeParts();
 
     // Fetch all staff (except super_admin, student, parent)
     const { data: teachersData } = await supabase
@@ -61,9 +59,8 @@ export default async function PayrollManagement() {
         };
     }).filter((t: any) => t.status !== 'locked');
 
-    // Fetch verified live classes for this month using canonical UTC month bounds
-    const startOfMonth = new Date(Date.UTC(currentYear, currentMonth - 1, 1, 0, 0, 0, 0)).toISOString();
-    const startOfNextMonth = new Date(Date.UTC(currentYear, currentMonth, 1, 0, 0, 0, 0)).toISOString();
+    // Fetch verified live classes for this month using canonical IST month bounds
+    const { startUtcIso: startOfMonth, endUtcIso: startOfNextMonth } = getIstMonthUtcBounds(currentYear, currentMonth);
 
     const { data: verifiedClasses } = await supabase
         .from('live_classes')
@@ -186,7 +183,7 @@ export default async function PayrollManagement() {
                             <span>Current Month Payout Summary</span>
                         </CardTitle>
                         <CardDescription className="text-xs italic mt-0.5">
-                            Real-time payouts computed from verified classes in {format(now, 'MMMM yyyy')}.
+                            Real-time payouts computed from verified classes in {formatDateTimeInZone(new Date(), 'MMMM yyyy', IST_TIMEZONE)}.
                         </CardDescription>
                     </div>
                 </CardHeader>
@@ -271,7 +268,7 @@ export default async function PayrollManagement() {
                                     </div>
                                     <div>
                                         <h4 className="text-xl font-bold text-foreground">
-                                            {format(new Date(run.year, run.month - 1), 'MMMM yyyy')}
+                                            {formatDateTimeInZone(new Date(Date.UTC(run.year, run.month - 1, 15)), 'MMMM yyyy', IST_TIMEZONE)}
                                         </h4>
                                         <p className="text-xs text-muted-foreground font-medium flex items-center gap-1.5 mt-0.5">
                                             <Calendar size={12} /> Fiscal Cycle

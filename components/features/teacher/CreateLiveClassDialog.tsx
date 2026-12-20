@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { parseStudentIdAndMobile } from "@/lib/utils"
+import { parseStudentIdAndMobile, parseIstDateTimeToUtcIso } from "@/lib/utils"
 
 export function CreateLiveClassDialog({
     preselectedStudentId,
@@ -133,11 +133,16 @@ export function CreateLiveClassDialog({
 
         setIsLoading(true)
 
-        const localDateTime = new Date(`${scheduledDate}T${scheduledTime}`);
+        const scheduledAtUtcIso = parseIstDateTimeToUtcIso(scheduledDate, scheduledTime);
+        if (!scheduledAtUtcIso) {
+            toast.error("Invalid date or time selected.");
+            setIsLoading(false);
+            return;
+        }
         const payload = {
             title: isCompensation ? `${subject.trim()} [Compensation]` : subject.trim(),
             meeting_link: meetingLink,
-            scheduled_at: localDateTime.toISOString(),
+            scheduled_at: scheduledAtUtcIso,
             student_id: selectedStudentId,
             duration_hours: Number(durationHours) || 1.0,
             teacher_id: selectedTeacherId || undefined,

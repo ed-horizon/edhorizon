@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Search, MoreHorizontal, Mail, Calendar, Users, GraduationCap, X, Loader2 } from "lucide-react";
+import { Search, MoreHorizontal, Mail, Calendar, Users, GraduationCap, X, Loader2, ArrowUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSearchParams, useRouter } from "next/navigation";
 import { 
@@ -56,7 +56,7 @@ interface Student {
 }
 
 import { createStudentMember, updateStudentMember, updateStudentStatus } from "@/app/(dashboard)/hr/staff/actions";
-import { cn, parseStudentIdAndMobile } from "@/lib/utils";
+import { cn, parseStudentIdAndMobile, compareRegisterNumbers } from "@/lib/utils";
 import { toast } from "sonner";
 
 export default function StudentDirectoryClient({ 
@@ -73,6 +73,7 @@ export default function StudentDirectoryClient({
     const router = useRouter();
     const [searchQuery, setSearchQuery] = useState(searchParams.get("search") || "");
     const [selectedStatus, setSelectedStatus] = useState<string>("active");
+    const [sortBy, setSortBy] = useState<"name_asc" | "reg_asc" | "reg_desc">("name_asc");
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -147,16 +148,40 @@ export default function StudentDirectoryClient({
     const activeCount = initialStudents.filter(s => (s.student_details?.status || 'active') === 'active').length;
     const inactiveCount = initialStudents.filter(s => s.student_details?.status === 'inactive').length;
 
-    const filteredStudents = initialStudents.filter(student => {
-        const searchLower = searchQuery.toLowerCase();
-        const matchesSearch = (
-            (student.full_name?.toLowerCase().includes(searchLower)) ||
-            (student.email?.toLowerCase().includes(searchLower)) ||
-            (student.student_details?.assigned_teacher?.full_name?.toLowerCase().includes(searchLower))
-        );
-        const matchesStatus = (student.student_details?.status || 'active') === selectedStatus;
-        return matchesSearch && matchesStatus;
-    });
+    const filteredStudents = initialStudents
+        .filter(student => {
+            const searchLower = searchQuery.toLowerCase();
+            const { studentId } = parseStudentIdAndMobile(student.student_details?.custom_student_id);
+            const matchesSearch = (
+                (student.full_name?.toLowerCase().includes(searchLower)) ||
+                (student.email?.toLowerCase().includes(searchLower)) ||
+                (studentId.toLowerCase().includes(searchLower)) ||
+                (student.student_details?.assigned_teacher?.full_name?.toLowerCase().includes(searchLower))
+            );
+            const matchesStatus = (student.student_details?.status || 'active') === selectedStatus;
+            return matchesSearch && matchesStatus;
+        })
+        .sort((a, b) => {
+            if (sortBy === "reg_asc") {
+                return compareRegisterNumbers(
+                    a.student_details?.custom_student_id,
+                    b.student_details?.custom_student_id,
+                    "asc",
+                    a.full_name,
+                    b.full_name
+                );
+            }
+            if (sortBy === "reg_desc") {
+                return compareRegisterNumbers(
+                    a.student_details?.custom_student_id,
+                    b.student_details?.custom_student_id,
+                    "desc",
+                    a.full_name,
+                    b.full_name
+                );
+            }
+            return (a.full_name || "").localeCompare(b.full_name || "", undefined, { sensitivity: "base" });
+        });
 
     const handleAssignTutor = async (studentId: string, teacherId: string) => {
         setUpdatingTutorId(studentId);
@@ -406,6 +431,27 @@ export default function StudentDirectoryClient({
                             </span>
                         </button>
                     </div>
+
+                    {/* Sort Order Select */}
+                    <Select value={sortBy} onValueChange={(v) => setSortBy(v as "name_asc" | "reg_asc" | "reg_desc")}>
+                        <SelectTrigger className="h-12 w-full sm:w-64 rounded-full bg-muted/40 border border-border/20 px-4 text-xs font-bold">
+                            <div className="flex items-center gap-2 truncate">
+                                <ArrowUpDown className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                                <SelectValue placeholder="Sort students..." />
+                            </div>
+                        </SelectTrigger>
+                        <SelectContent className="rounded-2xl border border-border/40">
+                            <SelectItem value="name_asc" className="rounded-xl text-xs font-semibold">
+                                Alphabetical (A–Z)
+                            </SelectItem>
+                            <SelectItem value="reg_asc" className="rounded-xl text-xs font-semibold">
+                                Register No: Older to Newer
+                            </SelectItem>
+                            <SelectItem value="reg_desc" className="rounded-xl text-xs font-semibold">
+                                Register No: Newer to Older
+                            </SelectItem>
+                        </SelectContent>
+                    </Select>
                 </div>
 
                 <Button

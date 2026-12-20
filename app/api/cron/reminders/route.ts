@@ -102,10 +102,11 @@ export async function GET(request: NextRequest) {
         const alreadySentEmails = new Set(sentLogs?.map(log => log.recipient_email) || []);
 
         const classTime = new Date(cls.scheduled_at).toLocaleTimeString('en-US', {
+            timeZone: 'Asia/Kolkata',
             hour: '2-digit',
             minute: '2-digit',
             hour12: true
-        });
+        }) + ' IST';
 
         // A. Send to Teacher/Tutor
         if (teacher.email && !alreadySentEmails.has(teacher.email)) {

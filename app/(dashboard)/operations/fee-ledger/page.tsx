@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { getPendingPayments, processPaymentApproval, recordManualPayment, getAllPayments, deletePaymentRecord } from "@/app/(dashboard)/payments/actions";
 import { getStudentsWithClasses } from "@/app/(dashboard)/attendance/actions";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTimeInZone, getIstDateTimeParts, getLocalDateKey } from "@/lib/utils";
+import { getPaymentEffectiveDate, parseReceiptDateYearMonth } from "@/lib/payment-date";
 
 export default function FeeLedgerPage() {
     const [pendingPayments, setPendingPayments] = useState<any[]>([]);
@@ -26,16 +27,26 @@ export default function FeeLedgerPage() {
     const [searchQuery, setSearchQuery] = useState("");
 
     // Manual Payment States
+    const initialIst = getIstDateTimeParts();
     const [showManualPayment, setShowManualPayment] = useState(false);
     const [manualStudentId, setManualStudentId] = useState("");
     const [manualAmount, setManualAmount] = useState("");
-    const [manualMonth, setManualMonth] = useState(new Date().getMonth() + 1);
-    const [manualYear, setManualYear] = useState(new Date().getFullYear());
+    const [manualMonth, setManualMonth] = useState(initialIst.month);
+    const [manualYear, setManualYear] = useState(initialIst.year);
     const [manualMethod, setManualMethod] = useState<'bank_transfer' | 'cash' | 'other'>('bank_transfer');
     const [manualTxnId, setManualTxnId] = useState("");
     const [manualSubjectName, setManualSubjectName] = useState("Hindi");
-    const [manualReceiptDate, setManualReceiptDate] = useState("");
+    const [manualReceiptDate, setManualReceiptDate] = useState(initialIst.dateKey);
     const [isSavingManualPayment, setIsSavingManualPayment] = useState(false);
+
+    const handleManualReceiptDateChange = (dateStr: string) => {
+        setManualReceiptDate(dateStr);
+        const parsed = parseReceiptDateYearMonth(dateStr);
+        if (parsed) {
+            setManualMonth(parsed.month);
+            setManualYear(parsed.year);
+        }
+    };
 
     const loadData = async () => {
         setIsLoading(true);
@@ -190,12 +201,15 @@ export default function FeeLedgerPage() {
                         console.error("Popup blocked:", e);
                     }
                 }
+                const resetIst = getIstDateTimeParts();
                 setShowManualPayment(false);
                 setManualStudentId("");
                 setManualAmount("");
                 setManualTxnId("");
                 setManualSubjectName("Hindi");
-                setManualReceiptDate("");
+                setManualReceiptDate(resetIst.dateKey);
+                setManualMonth(resetIst.month);
+                setManualYear(resetIst.year);
                 await loadData();
             } else {
                 toast.error(res.error || "Failed to record manual payment.");
@@ -344,23 +358,28 @@ export default function FeeLedgerPage() {
                                 {/* Search and Filter */}
                                 {(() => {
                                     const filteredPayments = allPayments.filter((p) => {
+                                        const effectiveDate = getPaymentEffectiveDate(p);
+                                        const effectiveDisplay = effectiveDate ? formatDateTimeInZone(effectiveDate, 'MMM dd, yyyy') : '';
                                         const matchesSearch = searchQuery.trim() === "" || (
                                             (p.student?.full_name?.toLowerCase().includes(searchQuery.toLowerCase())) ||
                                             (p.student?.email?.toLowerCase().includes(searchQuery.toLowerCase())) ||
                                             (p.transaction_id?.toLowerCase().includes(searchQuery.toLowerCase())) ||
                                             (p.receipt_number?.toLowerCase().includes(searchQuery.toLowerCase())) ||
                                             (p.payment_method?.toLowerCase().includes(searchQuery.toLowerCase())) ||
+                                            (effectiveDate.includes(searchQuery)) ||
+                                            (effectiveDisplay.toLowerCase().includes(searchQuery.toLowerCase())) ||
                                             (`${p.billing_month}/${p.billing_year}`.includes(searchQuery))
                                         );
 
                                         if (searchQuery.trim() === "") {
-                                            if (!p.created_at) return false;
-                                            const pDate = new Date(p.created_at);
-                                            const now = new Date();
-                                            const pMidnight = new Date(pDate.getFullYear(), pDate.getMonth(), pDate.getDate()).getTime();
-                                            const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-                                            const diffDays = (todayMidnight - pMidnight) / (24 * 60 * 60 * 1000);
-                                            return diffDays <= 1; // today or yesterday
+                                            if (!p.created_at && !p.receipt_date) return false;
+                                            const todayIst = getIstDateTimeParts().dateKey;
+                                            const createdKey = p.created_at ? getLocalDateKey(p.created_at) : '';
+                                            const receiptKey = p.receipt_date ? String(p.receipt_date).slice(0, 10) : '';
+                                            const todayMs = Date.parse(`${todayIst}T00:00:00Z`);
+                                            const createdDiff = createdKey ? (todayMs - Date.parse(`${createdKey}T00:00:00Z`)) / (24 * 60 * 60 * 1000) : Infinity;
+                                            const receiptDiff = receiptKey ? (todayMs - Date.parse(`${receiptKey}T00:00:00Z`)) / (24 * 60 * 60 * 1000) : Infinity;
+                                            return (createdDiff >= 0 && createdDiff <= 1) || (receiptDiff >= 0 && receiptDiff <= 1);
                                         }
 
                                         return matchesSearch;
@@ -424,7 +443,7 @@ export default function FeeLedgerPage() {
                                                         </Badge>
                                                     </div>
                                                     <p className="text-[10px] text-muted-foreground font-semibold">
-                                                        Cycle: {p.billing_month}/{p.billing_year} • {p.payment_method === 'razorpay' ? 'Razorpay' : p.payment_method === 'upi_qr' ? 'UPI QR' : p.payment_method.replace('_', ' ').toUpperCase()}
+                                                        Date: {formatDateTimeInZone(getPaymentEffectiveDate(p), 'MMM dd, yyyy')} • Cycle: {p.billing_month}/{p.billing_year} • {p.payment_method === 'razorpay' ? 'Razorpay' : p.payment_method === 'upi_qr' ? 'UPI QR' : p.payment_method.replace('_', ' ').toUpperCase()}
                                                     </p>
                                                     {p.receipt_number && (
                                                         <p className="text-[9px] text-indigo-600 dark:text-indigo-400 font-mono font-bold">
@@ -521,9 +540,22 @@ export default function FeeLedgerPage() {
                                 />
                             </div>
 
+                            {/* Receipt Date Picker (auto-syncs Revenue / Billing Month & Year) */}
+                            <div className="space-y-1.5">
+                                <Label htmlFor="manual-receipt-date">Receipt Date *</Label>
+                                <Input 
+                                    id="manual-receipt-date"
+                                    required
+                                    type="date"
+                                    value={manualReceiptDate}
+                                    onChange={(e) => handleManualReceiptDateChange(e.target.value)}
+                                    className="rounded-xl h-10 text-xs"
+                                />
+                            </div>
+
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="manual-month">Month (1-12) *</Label>
+                                    <Label htmlFor="manual-month">Revenue Month (from Date)</Label>
                                     <Input 
                                         id="manual-month"
                                         required
@@ -531,19 +563,19 @@ export default function FeeLedgerPage() {
                                         min={1}
                                         max={12}
                                         value={manualMonth}
-                                        onChange={(e) => setManualMonth(Number(e.target.value))}
-                                        className="rounded-xl h-10 text-xs"
+                                        readOnly
+                                        className="rounded-xl h-10 text-xs bg-muted/40"
                                     />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="manual-year">Year *</Label>
+                                    <Label htmlFor="manual-year">Revenue Year (from Date)</Label>
                                     <Input 
                                         id="manual-year"
                                         required
                                         type="number"
                                         value={manualYear}
-                                        onChange={(e) => setManualYear(Number(e.target.value))}
-                                        className="rounded-xl h-10 text-xs"
+                                        readOnly
+                                        className="rounded-xl h-10 text-xs bg-muted/40"
                                     />
                                 </div>
                             </div>
@@ -594,18 +626,6 @@ export default function FeeLedgerPage() {
                                         className="rounded-xl h-10 text-xs mt-1.5"
                                     />
                                 )}
-                            </div>
-
-                            {/* Receipt Date Picker */}
-                            <div className="space-y-1.5">
-                                <Label htmlFor="manual-receipt-date">Receipt Date (Optional, defaults to today)</Label>
-                                <Input 
-                                    id="manual-receipt-date"
-                                    type="date"
-                                    value={manualReceiptDate}
-                                    onChange={(e) => setManualReceiptDate(e.target.value)}
-                                    className="rounded-xl h-10 text-xs"
-                                />
                             </div>
 
                             <div className="space-y-1.5">

@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
+import { getIstDateTimeParts, getIstMonthUtcBounds, getLocalDateKey } from "@/lib/utils";
 
 /**
  * Get the current active shift (where clock_out is null) for the logged in staff member.
@@ -174,24 +175,22 @@ export async function getSuperAdminShiftReport(selectedMonth: string) {
             return { error: profilesError.message };
         }
 
-        // 2. Fetch shifts for the selected month or currently active
-        const startOfMonth = `${selectedMonth}-01T00:00:00.000Z`;
+        // 2. Fetch shifts for the selected IST month or currently active
         const [year, month] = selectedMonth.split('-').map(Number);
-        const lastDay = new Date(year, month, 0).getDate();
-        const endOfMonth = `${selectedMonth}-${String(lastDay).padStart(2, '0')}T23:59:59.999Z`;
+        const { startUtcIso: startOfMonth, endUtcIso: endOfNextMonth } = getIstMonthUtcBounds(year, month);
 
         const { data: shifts, error: shiftsError } = await adminClient
             .from('staff_shifts')
             .select('*')
-            .or(`clock_out.is.null,and(clock_in.gte.${startOfMonth},clock_in.lte.${endOfMonth})`)
+            .or(`clock_out.is.null,and(clock_in.gte.${startOfMonth},clock_in.lt.${endOfNextMonth})`)
             .order('clock_in', { ascending: false });
 
         if (shiftsError) {
             return { error: shiftsError.message };
         }
 
-        // Get local/current date parameters in YYYY-MM-DD
-        const todayStr = new Date().toISOString().split('T')[0];
+        // Get current IST date in YYYY-MM-DD
+        const todayStr = getIstDateTimeParts().dateKey;
 
         // 3. Compute stats per staff member
         const staffStats = staffProfiles.map(staff => {
@@ -209,13 +208,12 @@ export async function getSuperAdminShiftReport(selectedMonth: string) {
                 totalMonthlyMinutes += diffMin;
             });
 
-            // Compute today's active minutes
+            // Compute today's active minutes (in IST)
             let totalTodayMinutes = 0;
             staffShifts.forEach(s => {
-                const start = new Date(s.clock_in);
-                const isToday = start.toISOString().split('T')[0] === todayStr;
+                const isToday = getLocalDateKey(s.clock_in) === todayStr;
                 if (isToday) {
-                    const startTime = start.getTime();
+                    const startTime = new Date(s.clock_in).getTime();
                     const endTime = s.clock_out ? new Date(s.clock_out).getTime() : new Date().getTime();
                     const diffMin = Math.max(0, (endTime - startTime) / (1000 * 60));
                     totalTodayMinutes += diffMin;

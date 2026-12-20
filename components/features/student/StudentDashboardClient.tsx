@@ -11,17 +11,18 @@ import {
     Video, Calendar, Clock, FileText, ChevronLeft, ChevronRight, 
     Download, GraduationCap, Flame, Sparkles, CreditCard, 
     Megaphone, Upload, Check, Image as ImageIcon, Camera, 
-    ListTodo, ClipboardCheck, Activity, AlertCircle, Loader2
+    ListTodo, ClipboardCheck, Activity, AlertCircle, Loader2, Palmtree
 } from "lucide-react"
-import { isSameDay, format, isAfter } from "date-fns"
-import { cn, formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, isSubjectMatch } from "@/lib/utils"
+import { ManageHolidaysDialog } from "@/components/features/holidays/ManageHolidaysDialog"
+import { format, isAfter } from "date-fns"
+import { cn, formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, isSubjectMatch, getLocalDateKey, getIstDateTimeParts, formatDateTimeInZone, isViewerInIst, formatStudentDisplayDateTime } from "@/lib/utils"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { submitHomework, requestReschedule, applyForLeave, logStudentJoinClass, submitCompletedWorksheet, uploadStudentStudyMaterial } from "@/app/(dashboard)/attendance/actions"
 import { createPaymentRecord } from "@/app/(dashboard)/payments/actions"
 import { deleteUploadedR2File, uploadFileDirectToR2 } from "@/lib/r2-upload-client"
 import { toast } from "sonner"
 import { ClassLogsCalendarClient } from "@/components/features/class-logs/ClassLogsCalendarClient"
-import { getLocalDateKey } from "@/lib/date-keys"
+import StudentBatchClassesCard from "@/components/features/student/StudentBatchClassesCard"
 
 interface LiveClass {
     id: string;
@@ -38,6 +39,8 @@ interface LiveClass {
     parent_verified?: boolean | null;
     parent_dispute_reason?: string | null;
     schedule_id?: string | null;
+    cancellation_reason?: string | null;
+    holiday_id?: string | null;
 }
 
 interface Homework {
@@ -138,6 +141,7 @@ interface Payment {
 interface ScheduleSummary {
     id: string;
     title?: string | null;
+    subject?: string | null;
     start_date?: string | null;
     end_date?: string | null;
 }
@@ -153,6 +157,9 @@ export interface AssignedCapsule {
     course_title: string;
     is_completed: boolean;
     score: number | null;
+    best_score?: number | null;
+    attempts_count?: number;
+    can_attempt?: boolean;
     content?: any;
 }
 
@@ -199,6 +206,7 @@ interface StudentDashboardClientProps {
     activeSchedule?: ScheduleSummary;
     activeSchedules?: ScheduleSummary[];
     assignedCapsules?: AssignedCapsule[];
+    enrolledBatches?: any[];
 }
 
 export function StudentDashboardClient({
@@ -217,7 +225,8 @@ export function StudentDashboardClient({
     initialPayments,
     activeSchedule,
     activeSchedules = [],
-    assignedCapsules = []
+    assignedCapsules = [],
+    enrolledBatches = []
 }: StudentDashboardClientProps) {
     // Build active subjects list
     const activeSubjects: { name: string; fee: number; classesPerMonth: number; tutor: string }[] = [];
@@ -274,8 +283,10 @@ export function StudentDashboardClient({
     const [currentMonthDate, setCurrentMonthDate] = useState(new Date())
     const [selectedDate, setSelectedDate] = useState<Date>(new Date())
     const [dismissedCancelledIds, setDismissedCancelledIds] = useState<string[]>([])
+    const [showDualTimezone, setShowDualTimezone] = useState(false)
 
     useEffect(() => {
+        setShowDualTimezone(!isViewerInIst())
         try {
             const saved = localStorage.getItem("student_dismissed_cancelled_classes")
             if (saved) {
@@ -299,15 +310,15 @@ export function StudentDashboardClient({
         })
     }
 
-    const currentMonth = new Date().getMonth()
-    const currentYear = new Date().getFullYear()
+    const { year: currentYear, month: istMonthNum } = getIstDateTimeParts()
+    const currentMonth = istMonthNum - 1
 
     // Calculate completed classes for each active subject based on its own specific schedule/billing cycle
     const subjectCompletions = activeSubjects.map(sub => {
-        // Find an active schedule that matches this subject name
+        // Find an active schedule that matches this subject name (do not fall back to other subjects' schedules if multiple subjects exist)
         const matchingSchedule = (activeSchedules || []).find(sch => 
-            sch.title && sch.title.toLowerCase().includes(sub.name.toLowerCase())
-        ) || activeSchedule;
+            isSubjectMatch(sch.title || sch.subject || "", sub.name)
+        ) || (activeSubjects.length === 1 ? activeSchedule : null);
 
         let startStr: string | null = null;
         let endStr: string | null = null;
@@ -317,13 +328,19 @@ export function StudentDashboardClient({
         }
 
         const completedClassesForSubject = completedClasses.filter(c => {
+            // Check if class belongs to this subject
             let isMatch = false;
-            if (c.schedule_id && matchingSchedule) {
-                if (c.schedule_id === matchingSchedule.id) {
+            if (isSubjectMatch(c.title || "", sub.name)) {
+                isMatch = true;
+            } else if (c.schedule_id && matchingSchedule && c.schedule_id === matchingSchedule.id) {
+                // If matched via schedule_id, ensure class doesn't explicitly belong to another active subject
+                const isOtherSubject = activeSubjects.some(
+                    other => other.name !== sub.name && isSubjectMatch(c.title || "", other.name)
+                );
+                if (!isOtherSubject) {
                     isMatch = true;
                 }
-            }
-            if (!isMatch && isSubjectMatch(c.title, sub.name)) {
+            } else if (activeSubjects.length === 1) {
                 isMatch = true;
             }
 
@@ -364,13 +381,16 @@ export function StudentDashboardClient({
     const isAnySubjectLimitReached = subjectCompletions.some(s => s.completed >= s.classesPerMonth && s.classesPerMonth > 0);
     const isAnySubjectOneRemaining = subjectCompletions.some(s => s.completed === s.classesPerMonth - 1 && s.classesPerMonth > 0);
 
-    const showLimitReachedAlert = isAnySubjectLimitReached && details?.status !== 'active';
-    const showOneRemainingReminder = isAnySubjectOneRemaining && details?.status !== 'active';
+    const showLimitReachedAlert = isAnySubjectLimitReached;
+    const showOneRemainingReminder = isAnySubjectOneRemaining;
 
     const todayStr = new Date().toDateString()
-    const clientTodayClasses = allCalendarClasses.filter(c => 
-        new Date(c.scheduled_at).toDateString() === todayStr && c.status !== 'completed'
-    )
+    const clientTodayClasses = allCalendarClasses.filter(c => {
+        if (c.status === 'completed') return false
+        return showDualTimezone
+            ? new Date(c.scheduled_at).toDateString() === todayStr
+            : getLocalDateKey(c.scheduled_at) === getIstDateTimeParts().dateKey
+    })
 
     // Payment States
     const [payments, setPayments] = useState<Payment[]>(initialPayments)
@@ -837,8 +857,13 @@ export function StudentDashboardClient({
                                             Tutor: {c.teacher?.full_name || 'N/A'}
                                         </p>
                                         <p className="text-[9px] text-muted-foreground/60 mt-1">
-                                            Scheduled was: {format(new Date(c.scheduled_at), 'MMM dd, hh:mm a')}
+                                            Scheduled was: {formatStudentDisplayDateTime(c.scheduled_at, showDualTimezone, 'MMM dd, hh:mm a')}
                                         </p>
+                                        {c.cancellation_reason && (
+                                            <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 mt-1">
+                                                {c.cancellation_reason}
+                                            </p>
+                                        )}
                                     </div>
                                     <Button 
                                         size="sm" 
@@ -872,6 +897,20 @@ export function StudentDashboardClient({
                         <p className="text-indigo-100 text-sm md:text-base opacity-95 leading-relaxed">
                             Welcome to your learning page! Here, parents can easily join daily live video sessions, download worksheets, check tuition status, and upload photos of children&apos;s homework.
                         </p>
+                        <div className="flex flex-wrap items-center gap-3 pt-2">
+                            <ManageHolidaysDialog 
+                                currentUserRole="student"
+                                triggerButton={
+                                    <Button 
+                                        variant="outline"
+                                        className="h-8 px-3 rounded-xl border-white/20 bg-white/10 hover:bg-white/20 text-white font-bold uppercase tracking-wider text-[10px] gap-1.5 backdrop-blur-md transition-all hover:scale-105"
+                                    >
+                                        <Palmtree size={13} className="text-amber-300" />
+                                        <span>Annual Holidays</span>
+                                    </Button>
+                                }
+                            />
+                        </div>
                     </div>
                     
                     <div className="flex items-center gap-4 bg-white/10 backdrop-blur-md px-6 py-4 rounded-2xl border border-white/10 shrink-0">
@@ -901,7 +940,7 @@ export function StudentDashboardClient({
                                 <CardDescription className="text-xs">Your classroom portal link is ready below.</CardDescription>
                             </div>
                             <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-950/50 px-2.5 py-1 rounded-full">
-                                {format(new Date(), 'EEEE, MMM dd')}
+                                {showDualTimezone ? format(new Date(), 'EEEE, MMM dd') : formatDateTimeInZone(new Date(), 'EEEE, MMM dd')}
                             </span>
                         </CardHeader>
                         <CardContent className="p-6">
@@ -940,7 +979,7 @@ export function StudentDashboardClient({
                                                     </div>
                                                     <div className="flex items-center gap-2 text-xs text-muted-foreground font-semibold">
                                                         <Clock size={14} className="text-indigo-500" />
-                                                        <span>Class Time: {format(new Date(c.scheduled_at), 'hh:mm a')}</span>
+                                                        <span>Class Time: {formatStudentDisplayDateTime(c.scheduled_at, showDualTimezone, 'hh:mm a')}</span>
                                                     </div>
                                                 </div>
 
@@ -957,6 +996,9 @@ export function StudentDashboardClient({
                             )}
                         </CardContent>
                     </Card>
+
+                    {/* BATCH CLASSES SECTION */}
+                    <StudentBatchClassesCard enrolledBatches={enrolledBatches} />
 
                     {/* ASSIGNED LEARNING CAPSULES & TASKS (Quizzes, Flashcards, Video) */}
                     <Card className="rounded-[2rem] border-border/40 shadow-xl overflow-hidden bg-card border-2 border-indigo-600/10">
@@ -1004,11 +1046,15 @@ export function StudentDashboardClient({
                                                         </Badge>
                                                         {cap.is_completed ? (
                                                             <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-none text-[9px] font-bold">
-                                                                ✓ Completed {cap.score !== null ? `(${cap.score}%)` : ''}
+                                                                ✓ Completed • Best: {cap.best_score ?? cap.score ?? 100}% ({cap.attempts_count || 2}/2)
+                                                            </Badge>
+                                                        ) : cap.attempts_count === 1 ? (
+                                                            <Badge className="bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-none text-[9px] font-bold">
+                                                                Attempt 1 Done ({cap.best_score ?? cap.score}%) • 1 Left
                                                             </Badge>
                                                         ) : (
                                                             <Badge className="bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border-none text-[9px] font-bold">
-                                                                Pending Task
+                                                                Pending Task (0/2)
                                                             </Badge>
                                                         )}
                                                     </div>
@@ -1018,8 +1064,29 @@ export function StudentDashboardClient({
                                                 </div>
 
                                                 <Link href={`/student/learn/${cap.id}`} className="shrink-0 w-full sm:w-auto">
-                                                    <Button size="sm" className="w-full sm:w-auto h-10 px-5 bg-purple-600 hover:bg-purple-700 text-white font-bold uppercase tracking-wider text-[10px] rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-purple-600/20">
-                                                        <span>{cap.is_completed ? 'Review Task' : isQuiz ? 'Start Quiz' : isFlashcard ? 'Study Cards' : 'Watch Video'}</span>
+                                                    <Button 
+                                                        size="sm" 
+                                                        variant={cap.is_completed ? "outline" : "default"}
+                                                        className={cn(
+                                                            "w-full sm:w-auto h-10 px-5 font-bold uppercase tracking-wider text-[10px] rounded-xl flex items-center justify-center gap-1.5",
+                                                            cap.is_completed 
+                                                                ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                                                                : cap.attempts_count === 1
+                                                                ? "bg-amber-600 hover:bg-amber-700 text-white shadow-md shadow-amber-600/20"
+                                                                : "bg-purple-600 hover:bg-purple-700 text-white shadow-md shadow-purple-600/20"
+                                                        )}
+                                                    >
+                                                        <span>
+                                                            {cap.is_completed 
+                                                                ? 'View Results' 
+                                                                : cap.attempts_count === 1 
+                                                                ? 'Take Final Attempt (2/2)' 
+                                                                : isQuiz 
+                                                                ? 'Start Quiz' 
+                                                                : isFlashcard 
+                                                                ? 'Study Cards' 
+                                                                : 'Watch Video'}
+                                                        </span>
                                                         <ChevronRight size={14} />
                                                     </Button>
                                                 </Link>
@@ -1429,7 +1496,7 @@ export function StudentDashboardClient({
                                                              })()}
                                                          </div>
                                                         <p className="text-indigo-600 dark:text-indigo-400 font-bold text-[11px] mt-0.5">
-                                                            Proposed: {format(new Date(req.requested_date + 'T00:00:00'), 'MMM dd, yyyy')} @ {formatTime12Hour(req.requested_time)}
+                                                            Proposed: {format(new Date(req.requested_date + 'T00:00:00'), 'MMM dd, yyyy')} @ {formatTime12Hour(req.requested_time)} IST
                                                         </p>
                                                     </div>
                                                     <Badge className={cn("text-[9px] font-black uppercase tracking-widest px-2 py-0.5 border-none rounded-full",
@@ -1488,8 +1555,17 @@ export function StudentDashboardClient({
                                             <p className="text-[10px] text-muted-foreground mt-0.5">Tutor: {c.teacher?.full_name}</p>
                                         </div>
                                         <div className="text-right shrink-0">
-                                            <span className="block text-[10px] font-bold text-indigo-600">{format(new Date(c.scheduled_at), 'MMM dd')}</span>
-                                            <span className="block text-[9px] text-muted-foreground/60 mt-0.5">{format(new Date(c.scheduled_at), 'hh:mm a')}</span>
+                                            {showDualTimezone ? (
+                                                <>
+                                                    <span className="block text-[10px] font-bold text-indigo-600">{format(new Date(c.scheduled_at), 'MMM dd')}</span>
+                                                    <span className="block text-[9px] text-muted-foreground/80 mt-0.5">{formatStudentDisplayDateTime(c.scheduled_at, true, 'hh:mm a')}</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <span className="block text-[10px] font-bold text-indigo-600">{formatDateTimeInZone(c.scheduled_at, 'MMM dd')}</span>
+                                                    <span className="block text-[9px] text-muted-foreground/60 mt-0.5">{formatDateTimeInZone(c.scheduled_at, 'hh:mm a')}</span>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
                                 ))

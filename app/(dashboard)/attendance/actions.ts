@@ -3,16 +3,19 @@
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
-import { startOfMonth, endOfMonth, isAfter } from "date-fns";
+import { isAfter } from "date-fns";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateNextReceiptNumber } from "@/app/(dashboard)/payments/actions";
-import { getEpochMs } from "@/lib/utils";
+import { getEpochMs, getIstDateTimeParts, getIstMonthUtcBounds, getLocalDateKey } from "@/lib/utils";
+import { filterActiveTutors } from "@/lib/tutor-availability";
 import {
     deleteR2Object,
     getSignedDownloadUrl,
     getSignedUploadUrl,
     headR2Object,
 } from "@/lib/r2";
+import { executeFinalizeClassSession } from "@/lib/attendance-finalize";
+import { fetchBatchOnlyStudentIds } from "@/lib/teacher-batch-filter";
 
 const MAX_R2_FILE_SIZE = 20 * 1024 * 1024;
 const ALLOWED_R2_MIME_TYPES = new Set([
@@ -479,8 +482,16 @@ export async function getAssignedStudents() {
     if (error) throw error;
     if (!studentsData || studentsData.length === 0) return [];
 
+    const batchOnlyStudentIds = await fetchBatchOnlyStudentIds(
+        supabase,
+        user.id,
+        studentsData.map(d => d.id)
+    );
+    const filteredStudentsData = studentsData.filter(d => !batchOnlyStudentIds.has(d.id));
+    if (filteredStudentsData.length === 0) return [];
+
     // Fetch profiles separately to avoid PostgREST relationship issues
-    const studentIds = studentsData.map(d => d.id);
+    const studentIds = filteredStudentsData.map(d => d.id);
     const { data: profiles, error: profileError } = await supabase
         .from('profiles')
         .select('id, full_name, email')
@@ -505,7 +516,7 @@ export async function getAssignedStudents() {
         activeSchedules?.map(s => [s.student_id, s]) || []
     );
 
-    return studentsData.map((d: {
+    return filteredStudentsData.map((d: {
         id: string;
         custom_student_id?: string | null;
         preferred_time?: string | null;
@@ -565,10 +576,7 @@ export async function createLiveClass(payload: {
             let timeVal = payload.preferred_time;
             if (!timeVal && payload.scheduled_at) {
                 try {
-                    const dateObj = new Date(payload.scheduled_at);
-                    // Convert UTC date to Indian Standard Time (UTC + 5.5 hours) to get the local preferred time
-                    const istDate = new Date(dateObj.getTime() + (5.5 * 60 * 60 * 1000));
-                    timeVal = istDate.toISOString().split('T')[1].substring(0, 5);
+                    timeVal = getIstDateTimeParts(payload.scheduled_at).timeHHMM;
                 } catch (e) {
                     console.error("Failed to parse preferred_time from scheduled_at:", e);
                 }
@@ -682,7 +690,8 @@ export async function getAllTeachers() {
         .single();
     const currentUserRole = profile?.role || 'student';
 
-    const { data, error } = await supabase
+    const adminClient = createAdminClient();
+    const { data, error } = await adminClient
         .from('profiles')
         .select(`
             id, 
@@ -700,11 +709,7 @@ export async function getAllTeachers() {
         return [];
     }
 
-    const filtered = (data || []).filter(t => {
-        const details = Array.isArray(t.staff_details) ? t.staff_details[0] : t.staff_details;
-        const status = details?.status ? String(details.status).toLowerCase() : 'active';
-        return status !== 'inactive' && status !== 'locked';
-    });
+    const filtered = filterActiveTutors(data || []);
 
     return filtered.map(t => ({
         id: t.id,
@@ -798,7 +803,7 @@ export async function completeLiveClass(classId: string) {
     // Check if scheduled more than 24 hours ago
     const { data: classObj } = await supabase
         .from('live_classes')
-        .select('scheduled_at')
+        .select('scheduled_at, status, verification_status')
         .eq('id', classId)
         .single();
 
@@ -812,12 +817,17 @@ export async function completeLiveClass(classId: string) {
         }
     }
 
-    // Just mark class as completed and pending verification
+    // Preserve existing verification status if already verified or rejected
+    const targetVerificationStatus = (classObj?.verification_status === 'verified' || classObj?.verification_status === 'rejected')
+        ? classObj.verification_status
+        : 'pending';
+
+    // Mark class as completed while preserving verified or rejected status
     const { error: updateError } = await supabase
         .from('live_classes')
         .update({ 
             status: 'completed',
-            verification_status: 'pending'
+            verification_status: targetVerificationStatus
         })
         .eq('id', classId);
 
@@ -889,7 +899,11 @@ export async function getStudentAttendance(studentId?: string) {
         .order('created_at', { ascending: false });
 
     if (error) throw error;
-    return data;
+    // Exclude attendance records where the class was rejected
+    return (data || []).filter((record: any) => 
+        record.class?.status !== 'rejected' && 
+        record.class?.verification_status !== 'rejected'
+    );
 }
 
 // --- Teacher Attendance ---
@@ -902,82 +916,14 @@ export async function finalizeClassSession(
     studentPerformance: string,
     parentNote: string
 ) {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { success: false, error: "Unauthorized" };
-
-    // Tutors cannot edit attendance logs once submitted
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
-
-    const { data: classObj } = await supabase
-        .from('live_classes')
-        .select('status, scheduled_at, tutor_joined_at, student_joined_at')
-        .eq('id', classId)
-        .single();
-
-    if (profile?.role === 'teacher') {
-        if (classObj?.status === 'completed') {
-            return { 
-                success: false, 
-                error: "Tutors cannot edit attendance logs once submitted. Please contact HR or Operations to request changes." 
-            };
-        }
-        if (classObj?.scheduled_at) {
-            const scheduledTime = new Date(classObj.scheduled_at).getTime();
-            const elapsed = new Date().getTime() - scheduledTime;
-            if (elapsed > 24 * 60 * 60 * 1000) {
-                return {
-                    success: false,
-                    error: "This session is locked because it was scheduled more than 24 hours ago. Tutors are only permitted to mark attendance within 24 hours of the session. Please contact HR or Operations to log this session."
-                };
-            }
-        }
-    }
-
-    // Save all student attendances
-    for (const att of studentAttendances) {
-        const { error } = await supabase
-            .from('student_attendance')
-            .upsert({
-                class_id: classId,
-                student_id: att.studentId,
-                status: att.status,
-                marked_by: user.id
-            }, { onConflict: 'class_id,student_id' });
-            
-        if (error) {
-            console.error("finalizeClassSession Error:", error);
-            return { success: false, error: error.message };
-        }
-    }
-
-    // Update live_classes with status, verification_status and post-class logs
-    const { error: updateError } = await supabase
-        .from('live_classes')
-        .update({ 
-            status: 'completed',
-            verification_status: 'pending',
-            topic_taught: topicTaught,
-            homework_given: homeworkGiven,
-            student_performance: studentPerformance,
-            parent_note: parentNote,
-            // Join timestamps are populated only by an actual check-in.
-            tutor_joined_at: classObj?.tutor_joined_at || null,
-            student_joined_at: classObj?.student_joined_at || null
-        })
-        .eq('id', classId);
-
-    if (updateError) {
-        console.error("finalizeClassSession Live Class Update Error:", updateError);
-        return { success: false, error: updateError.message };
-    }
-
-    revalidatePath('/(dashboard)', 'layout');
-    return { success: true };
+    return executeFinalizeClassSession({
+        classId,
+        studentAttendances,
+        topicTaught,
+        homeworkGiven,
+        studentPerformance,
+        parentNote
+    });
 }
 
 // --- Teacher Action Loggers ---
@@ -1480,7 +1426,11 @@ export async function updateStudentAttendanceHR(classId: string, studentId: stri
     return { success: true };
 }
 
-export async function verifyClassAttendance(classId: string, verificationStatus: 'verified' | 'rejected') {
+export async function verifyClassAttendance(
+    classId: string, 
+    verificationStatus: 'verified' | 'rejected',
+    rejectionReason?: string
+) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Unauthorized");
@@ -1494,11 +1444,19 @@ export async function verifyClassAttendance(classId: string, verificationStatus:
         return { success: false, error: "Unauthorized: Only admins, HR, and Operations can verify classes." };
     }
 
+    if (verificationStatus === 'rejected') {
+        const cleanReason = (rejectionReason || '').trim();
+        if (!cleanReason || cleanReason.length < 3) {
+            return { success: false, error: "A valid reason for rejecting the class session is mandatory (at least 3 characters)." };
+        }
+    }
+
     const adminClient = createAdminClient();
     const { error } = await adminClient.rpc('verify_class_attendance_with_payroll', {
         p_class_id: classId,
         p_verified_by: user.id,
         p_verification_status: verificationStatus,
+        p_rejection_reason: verificationStatus === 'rejected' ? (rejectionReason || '').trim() : null,
     });
     if (error) {
         console.error("verifyClassAttendance transaction error:", error);
@@ -1507,6 +1465,9 @@ export async function verifyClassAttendance(classId: string, verificationStatus:
 
     revalidatePath('/(dashboard)/hr', 'page');
     revalidatePath('/(dashboard)/admin', 'page');
+    revalidatePath('/(dashboard)/class-logs', 'page');
+    revalidatePath('/(dashboard)/teacher', 'page');
+    revalidatePath('/(dashboard)', 'layout');
     return { success: true };
 }
 
@@ -1539,7 +1500,14 @@ export async function getPendingClassVerifications() {
 
     if (error) throw error;
 
-    const filtered = (data || []).filter(c => {
+    // Defensive check: explicitly exclude any class that is verified or rejected
+    const validPending = (data || []).filter(c => 
+        c.verification_status !== 'verified' && 
+        c.verification_status !== 'rejected' &&
+        c.status !== 'rejected'
+    );
+
+    const filtered = validPending.filter(c => {
         if (currentUserRole === 'super_admin') return true;
         const teacherDetails = Array.isArray(c.teacher?.staff_details) ? c.teacher?.staff_details[0] : c.teacher?.staff_details;
         return teacherDetails?.status !== 'locked';
@@ -1588,12 +1556,17 @@ export async function getTeacherCompletedClasses(teacherId?: string) {
             student_attendance(status, student_id)
         `)
         .eq('teacher_id', targetId)
+        .eq('status', 'completed')
         .order('scheduled_at', { ascending: false })
-        .limit(90);
+        .limit(200);
 
     if (error) throw error;
+
+    const validCompleted = (data || []).filter(
+        c => c.status !== 'rejected' && c.verification_status !== 'rejected'
+    );
     
-    const studentIds = data.map(c => c.student_id).filter(Boolean);
+    const studentIds = Array.from(new Set(validCompleted.map(c => c.student_id).filter(Boolean)));
     if (studentIds.length > 0) {
         const { data: students } = await supabase
             .from('profiles')
@@ -1601,16 +1574,17 @@ export async function getTeacherCompletedClasses(teacherId?: string) {
             .in('id', studentIds);
         
         const studentMap = Object.fromEntries(students?.map(s => [s.id, s]) || []);
-        return data.map(c => ({
+        return validCompleted.map(c => ({
             ...c,
             student: studentMap[c.student_id] || null
         }));
     }
 
-    return data;
+    return validCompleted;
 }
 
 export async function getAllCompletedClassLogs() {
+    noStore();
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return [];
@@ -1622,49 +1596,75 @@ export async function getAllCompletedClassLogs() {
         .single();
     const currentUserRole = profile?.role || 'student';
 
-    const { data, error } = await supabase
-        .from('live_classes')
-        .select(`
-            *,
-            teacher:profiles!teacher_id(
-                full_name, 
-                email,
-                staff_details (status)
-            ),
-            course:courses(title),
-            student_attendance(status, student_id)
-        `)
-        .eq('status', 'completed')
-        .order('scheduled_at', { ascending: false });
+    const fetchPage = (from: number, to: number) =>
+        supabase
+            .from('live_classes')
+            .select(`
+                *,
+                teacher:profiles!teacher_id(
+                    full_name, 
+                    email,
+                    staff_details (status)
+                ),
+                course:courses(title),
+                student_attendance(status, student_id)
+            `)
+            .eq('status', 'completed')
+            .order('scheduled_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(from, to);
 
-    if (error) {
-        console.error("Error fetching all completed class logs:", error);
-        return [];
+    type CompletedLogRow = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data']>[number];
+    const PAGE_SIZE = 1000;
+    const allCompletedRows: CompletedLogRow[] = [];
+
+    for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+        if (error) {
+            console.error("Error fetching all completed class logs:", error);
+            if (from === 0) return [];
+            break;
+        }
+        if (!data || data.length === 0) break;
+        allCompletedRows.push(...data);
+        if (data.length < PAGE_SIZE) break;
     }
 
-    const filtered = (data || []).filter(c => {
+    const filtered = allCompletedRows.filter(c => {
+        if ((c as { verification_status?: string | null }).verification_status === 'rejected') return false;
         if (currentUserRole === 'super_admin') return true;
         const teacherDetails = Array.isArray(c.teacher?.staff_details) ? c.teacher?.staff_details[0] : c.teacher?.staff_details;
         return teacherDetails?.status !== 'locked';
     });
 
-    // Fetch students manually
-    const studentIds = filtered.map(c => c.student_id).filter(Boolean);
+    // Fetch students manually (deduplicated & chunked to stay well under PostgREST URL limits)
+    const studentIds = Array.from(new Set(filtered.map(c => c.student_id).filter((id): id is string => Boolean(id))));
     if (studentIds.length > 0) {
-        const { data: students } = await supabase
-            .from('profiles')
-            .select(`
-                id, 
-                full_name, 
-                email,
-                student_details!student_details_id_fkey(status)
-            `)
-            .in('id', studentIds);
-        
-        const studentMap = Object.fromEntries(students?.map(s => [s.id, s]) || []);
+        const fetchStudentsChunk = (chunk: string[]) =>
+            supabase
+                .from('profiles')
+                .select(`
+                    id, 
+                    full_name, 
+                    email,
+                    student_details!student_details_id_fkey(status)
+                `)
+                .in('id', chunk);
+
+        type StudentRow = NonNullable<Awaited<ReturnType<typeof fetchStudentsChunk>>['data']>[number];
+        const studentMap: Record<string, StudentRow> = {};
+        const CHUNK_SIZE = 200;
+
+        for (let i = 0; i < studentIds.length; i += CHUNK_SIZE) {
+            const { data: students } = await fetchStudentsChunk(studentIds.slice(i, i + CHUNK_SIZE));
+            for (const s of students || []) {
+                studentMap[s.id] = s;
+            }
+        }
+
         return filtered.map(c => ({
             ...c,
-            student: studentMap[c.student_id] || null
+            student: c.student_id ? (studentMap[c.student_id] || null) : null
         })).filter(c => {
             const studentDetails = Array.isArray(c.student?.student_details)
                 ? c.student?.student_details[0]
@@ -1721,7 +1721,7 @@ export async function markTeacherAttendance(status: 'present' | 'absent' | 'on_l
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Unauthorized");
 
-    const dateStr = new Date().toISOString().split('T')[0];
+    const dateStr = getIstDateTimeParts().dateKey;
 
     const { error } = await supabase
         .from('teacher_attendance')
@@ -1748,7 +1748,7 @@ export async function getAttendanceToday() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return null;
 
-    const dateStr = new Date().toISOString().split('T')[0];
+    const dateStr = getIstDateTimeParts().dateKey;
 
     const { data, error } = await supabase
         .from('teacher_attendance')
@@ -1864,15 +1864,20 @@ export async function getStudentDashboardData() {
         .eq('id', user.id)
         .maybeSingle();
 
-    // 5. Fetch attendance logs
+    // 5. Fetch attendance logs (strictly exclude rejected classes)
     const { data: attendanceData } = await supabase
         .from('student_attendance')
         .select(`
             *,
-            class:live_classes(title, scheduled_at)
+            class:live_classes(title, scheduled_at, status, verification_status)
         `)
         .eq('student_id', user.id)
         .order('created_at', { ascending: false });
+
+    const activeAttendanceHistory = (attendanceData || []).filter(a => 
+        (a as any).class?.status !== 'rejected' && 
+        (a as any).class?.verification_status !== 'rejected'
+    );
 
     // 6. Fetch reschedule requests
     const { data: rescheduleRequests } = await supabase
@@ -1905,29 +1910,35 @@ export async function getStudentDashboardData() {
 
     const activeSchedule = schedulesData && schedulesData.length > 0 ? schedulesData[0] : null;
 
-    // Process classes: today's classes, next upcoming class, other classes
-    const todayStr = new Date().toDateString();
+    // Filter out rejected classes completely from the student's dashboard
+    const activeStudentClasses = (classesData || []).filter(c => 
+        c.status !== 'rejected' && 
+        c.verification_status !== 'rejected'
+    );
+
+    // Process classes: today's classes, next upcoming class, other classes (in IST)
+    const todayKey = getIstDateTimeParts().dateKey;
     const now = new Date();
 
-    const todayClasses = (classesData || []).filter(c => new Date(c.scheduled_at).toDateString() === todayStr);
+    const todayClasses = activeStudentClasses.filter(c => getLocalDateKey(c.scheduled_at) === todayKey);
     
     // Future classes scheduled after today (or after right now)
-    const futureClasses = (classesData || []).filter(c => {
+    const futureClasses = activeStudentClasses.filter(c => {
         const date = new Date(c.scheduled_at);
-        return date.toDateString() !== todayStr && isAfter(date, now);
+        return getLocalDateKey(c.scheduled_at) !== todayKey && isAfter(date, now);
     });
 
     const upcomingClass = futureClasses.length > 0 ? futureClasses[0] : null;
-    const completedClasses = (classesData || []).filter(c => c.status === 'completed');
+    const completedClasses = activeStudentClasses.filter(c => c.status === 'completed');
 
     return {
         todayClasses,
         upcomingClass,
-        allCalendarClasses: classesData || [],
+        allCalendarClasses: activeStudentClasses,
         homework: resolvedHomeworkData,
         materials: resolvedMaterialsData,
         details: detailsData || null,
-        attendanceHistory: attendanceData || [],
+        attendanceHistory: activeAttendanceHistory,
         completedClasses,
         rescheduleRequests: rescheduleRequests || [],
         leaveRequests: leaveRequests || [],
@@ -2138,6 +2149,10 @@ export async function getStudentsWithClasses() {
             student_details!student_details_id_fkey (
                 grade_level,
                 monthly_fee,
+                monthly_fee_2,
+                monthly_fee_3,
+                monthly_fee_4,
+                monthly_fee_5,
                 status,
                 assigned_teacher_id,
                 preferred_meeting_link,
@@ -2473,10 +2488,8 @@ export async function onboardStudent(payload: {
         return { error: detailsError.message };
     }
 
-    // Generate automatic completed fee receipts for all onboarded subjects with non-zero fees
-    const currentMonth = new Date().getMonth() + 1;
-    const currentYear = new Date().getFullYear();
-    const todayDateStr = new Date().toISOString().split('T')[0];
+    // Generate automatic completed fee receipts for all onboarded subjects with non-zero fees (in IST)
+    const { month: currentMonth, year: currentYear, dateKey: todayDateStr } = getIstDateTimeParts();
 
     // Subject 1
     if (payload.monthlyFee > 0) {
@@ -2788,6 +2801,7 @@ export async function uploadStudentStudyMaterial(title: string, fileUrl: string)
 }
 
 export async function getClassLogsForMonth(year: number, month: number) {
+    noStore();
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return [];
@@ -2800,25 +2814,14 @@ export async function getClassLogsForMonth(year: number, month: number) {
 
     if (!profile) return [];
 
-    // Construct start and end bounds of the month in UTC
-    const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
-    const endDate = new Date(Date.UTC(year, month, 1, 0, 0, 0));
+    // Construct start and end bounds of the month in IST (Asia/Kolkata)
+    const { startUtcIso, endUtcIso } = getIstMonthUtcBounds(year, month);
 
     const isStaffOrAdmin = ["hr", "super_admin", "operations", "admin", "sales_head"].includes(profile.role);
-    let query;
+    const client = isStaffOrAdmin ? createAdminClient() : supabase;
 
-    if (isStaffOrAdmin) {
-        const adminClient = createAdminClient();
-        query = adminClient
-            .from('live_classes')
-            .select(`
-                *,
-                teacher:profiles!teacher_id(id, full_name, email),
-                student:profiles!student_id(id, full_name, email),
-                student_attendance(status, marked_by)
-            `);
-    } else {
-        query = supabase
+    const fetchPage = (from: number, to: number) => {
+        let query = client
             .from('live_classes')
             .select(`
                 *,
@@ -2827,25 +2830,45 @@ export async function getClassLogsForMonth(year: number, month: number) {
                 student_attendance(status, marked_by)
             `);
 
-        if (profile.role === 'teacher') {
-            query = query.eq('teacher_id', user.id);
-        } else if (profile.role === 'student' || profile.role === 'parent') {
-            query = query.eq('student_id', user.id);
+        if (!isStaffOrAdmin) {
+            if (profile.role === 'teacher') {
+                query = query.eq('teacher_id', user.id);
+            } else if (profile.role === 'student' || profile.role === 'parent') {
+                query = query
+                    .eq('student_id', user.id)
+                    .or('verification_status.is.null,verification_status.neq.rejected');
+            }
         }
+
+        return query
+            .gte('scheduled_at', startUtcIso)
+            .lt('scheduled_at', endUtcIso)
+            .order('scheduled_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to);
+    };
+
+    type ClassLogRow = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data']>[number];
+    const PAGE_SIZE = 1000;
+    const allClasses: ClassLogRow[] = [];
+
+    for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+        if (error) {
+            console.error("Error fetching class logs for month:", error);
+            if (from === 0) return [];
+            break;
+        }
+        if (!data || data.length === 0) break;
+        allClasses.push(...data);
+        if (data.length < PAGE_SIZE) break;
     }
 
-    query = query
-        .gte('scheduled_at', startDate.toISOString())
-        .lt('scheduled_at', endDate.toISOString())
-        .order('scheduled_at', { ascending: true });
-
-    const { data: classes, error } = await query;
-    if (error) {
-        console.error("Error fetching class logs for month:", error);
-        return [];
+    if (profile.role === 'student' || profile.role === 'parent') {
+        return allClasses.filter(c => c.status !== 'rejected' && c.verification_status !== 'rejected');
     }
 
-    return classes;
+    return allClasses;
 }
 
 export async function modifyClassLog(
@@ -2856,7 +2879,8 @@ export async function modifyClassLog(
     topicTaught: string,
     homeworkGiven: string,
     studentPerformance: string,
-    parentNote: string
+    parentNote: string,
+    rejectionReason?: string
 ) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -2868,21 +2892,33 @@ export async function modifyClassLog(
         .eq('id', user.id)
         .single();
 
-    if (!profile || !['hr', 'super_admin'].includes(profile.role)) {
-        return { success: false, error: "Access denied. Only HR and Super Admin can modify class logs." };
+    if (!profile || !['admin', 'super_admin', 'hr', 'operations'].includes(profile.role)) {
+        return { success: false, error: "Access denied. Only HR, Operations, and Admin can modify class logs." };
     }
 
     // 1. Update live class status, scheduled_at and post-class logging details
+    const updatePayload: Record<string, any> = {
+        status: status,
+        scheduled_at: scheduledAt,
+        topic_taught: topicTaught || null,
+        homework_given: homeworkGiven || null,
+        student_performance: studentPerformance || null,
+        parent_note: parentNote || null
+    };
+
+    if (status === 'rejected') {
+        updatePayload.verification_status = 'rejected';
+        if (rejectionReason && rejectionReason.trim()) {
+            updatePayload.rejection_reason = rejectionReason.trim();
+        }
+        updatePayload.rejected_at = new Date().toISOString();
+        updatePayload.verified_by = user.id;
+        updatePayload.payroll_amount = 0;
+    }
+
     const { error: updateClassError } = await supabase
         .from('live_classes')
-        .update({
-            status: status,
-            scheduled_at: scheduledAt,
-            topic_taught: topicTaught || null,
-            homework_given: homeworkGiven || null,
-            student_performance: studentPerformance || null,
-            parent_note: parentNote || null
-        })
+        .update(updatePayload)
         .eq('id', classId);
 
     if (updateClassError) {
@@ -2932,22 +2968,106 @@ export async function modifyClassLog(
     return { success: true };
 }
 
-export async function deleteClassLogOrSession(classId: string, action: 'revert' | 'delete') {
+export interface DeletedClassRecord {
+    id: string;
+    original_class_id: string;
+    title: string;
+    teacher_id: string | null;
+    teacher_name: string | null;
+    student_id: string | null;
+    student_name: string | null;
+    scheduled_at: string;
+    status_before_deletion: string;
+    deletion_reason: string;
+    deleted_by: string | null;
+    deleted_by_name: string | null;
+    deleted_at: string;
+    metadata?: Record<string, any>;
+}
+
+export async function deleteClassLogOrSession(classId: string, action: 'revert' | 'delete', deletionReason?: string) {
     const supabase = await createClient();
     const adminClient = createAdminClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, error: "Unauthorized: Please log in." };
 
-    // Get user role to authorize deletion
+    // Get user role and name to authorize deletion
     const { data: profile } = await supabase
         .from('profiles')
-        .select('role')
+        .select('id, full_name, role')
         .eq('id', user.id)
         .single();
 
     const isAuthorized = ['admin', 'super_admin', 'hr', 'operations'].includes(profile?.role || '');
     if (!isAuthorized) {
         return { success: false, error: "Unauthorized: Only admins, HR, and Operations can perform this action." };
+    }
+
+    if (action === 'delete') {
+        const cleanReason = (deletionReason || '').trim();
+        if (!cleanReason) {
+            return { success: false, error: "A reason for deleting the class session is mandatory." };
+        }
+
+        // Fetch snapshot of target class before deletion
+        const { data: targetClass, error: fetchErr } = await adminClient
+            .from('live_classes')
+            .select(`
+                id,
+                title,
+                scheduled_at,
+                status,
+                teacher_id,
+                student_id,
+                topic_taught,
+                homework_given,
+                student_performance,
+                parent_note,
+                payroll_amount,
+                teacher:profiles!teacher_id(full_name),
+                student:profiles!student_id(full_name),
+                student_attendance(status)
+            `)
+            .eq('id', classId)
+            .single();
+
+        if (fetchErr || !targetClass) {
+            return { success: false, error: "Class session not found." };
+        }
+
+        const teacherName = (targetClass.teacher as any)?.full_name || 'N/A';
+        const studentName = (targetClass.student as any)?.full_name || 'N/A';
+        const attendanceStatus = (targetClass.student_attendance as any)?.[0]?.status || null;
+
+        // Archive into deleted_classes audit table
+        const { error: insertErr } = await adminClient
+            .from('deleted_classes')
+            .insert({
+                original_class_id: targetClass.id,
+                title: targetClass.title,
+                teacher_id: targetClass.teacher_id,
+                teacher_name: teacherName,
+                student_id: targetClass.student_id,
+                student_name: studentName,
+                scheduled_at: targetClass.scheduled_at,
+                status_before_deletion: targetClass.status,
+                deletion_reason: cleanReason,
+                deleted_by: profile?.id,
+                deleted_by_name: profile?.full_name || 'Staff Member',
+                metadata: {
+                    topic_taught: targetClass.topic_taught,
+                    homework_given: targetClass.homework_given,
+                    student_performance: targetClass.student_performance,
+                    parent_note: targetClass.parent_note,
+                    payroll_amount: targetClass.payroll_amount,
+                    attendance_status: attendanceStatus
+                }
+            });
+
+        if (insertErr) {
+            console.error("Failed to archive deleted class in audit table:", insertErr);
+            return { success: false, error: `Failed to archive deleted class: ${insertErr.message}` };
+        }
     }
 
     const { error } = await adminClient.rpc('change_class_log_with_payroll', {
@@ -2959,6 +3079,128 @@ export async function deleteClassLogOrSession(classId: string, action: 'revert' 
         return { success: false, error: error.message };
     }
 
+    revalidatePath('/(dashboard)/hr', 'page');
+    revalidatePath('/(dashboard)/hr/payroll', 'page');
+    revalidatePath('/(dashboard)/admin', 'page');
+    revalidatePath('/(dashboard)/class-logs', 'page');
+    revalidatePath('/(dashboard)/teacher', 'page');
     revalidatePath('/(dashboard)', 'layout');
     return { success: true };
+}
+
+export async function getDeletedClasses(year?: number, month?: number): Promise<DeletedClassRecord[]> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .single();
+
+    // STRICT CHECK: Only Admin, Super Admin, HR, Operations can access deleted classes
+    const isAuthorized = ['admin', 'super_admin', 'hr', 'operations'].includes(profile?.role || '');
+    if (!isAuthorized) {
+        return [];
+    }
+
+    const adminClient = createAdminClient();
+    let query = adminClient
+        .from('deleted_classes')
+        .select('*');
+
+    if (year && month) {
+        const { startUtcIso, endUtcIso } = getIstMonthUtcBounds(year, month);
+        query = query
+            .gte('scheduled_at', startUtcIso)
+            .lt('scheduled_at', endUtcIso);
+    }
+
+    const { data, error } = await query.order('deleted_at', { ascending: false });
+    if (error) {
+        console.error("Error fetching deleted classes:", error);
+        return [];
+    }
+
+    return (data || []) as DeletedClassRecord[];
+}
+
+export interface RejectedClassRecord {
+    id: string;
+    title: string;
+    scheduled_at: string;
+    duration_hours: number;
+    status: string;
+    verification_status: string;
+    rejection_reason: string;
+    rejected_at: string;
+    teacher_id: string | null;
+    student_id: string | null;
+    topic_taught?: string | null;
+    homework_given?: string | null;
+    student_performance?: string | null;
+    parent_note?: string | null;
+    course?: { title: string } | null;
+    teacher?: { id: string; full_name: string; email: string } | null;
+    student?: { id: string; full_name: string; email: string } | null;
+    verified_by_profile?: { id: string; full_name: string; email: string } | null;
+}
+
+export async function getRejectedClasses(year?: number, month?: number): Promise<RejectedClassRecord[]> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .single();
+
+    // STRICT CHECK: Only Admin, Super Admin, HR, Operations can access rejected classes
+    const isAuthorized = ['admin', 'super_admin', 'hr', 'operations'].includes(profile?.role || '');
+    if (!isAuthorized) {
+        return [];
+    }
+
+    const adminClient = createAdminClient();
+    let query = adminClient
+        .from('live_classes')
+        .select(`
+            id,
+            title,
+            scheduled_at,
+            duration_hours,
+            status,
+            verification_status,
+            rejection_reason,
+            rejected_at,
+            teacher_id,
+            student_id,
+            topic_taught,
+            homework_given,
+            student_performance,
+            parent_note,
+            course:courses(title),
+            teacher:profiles!teacher_id(id, full_name, email),
+            student:profiles!student_id(id, full_name, email),
+            verified_by_profile:profiles!verified_by(id, full_name, email)
+        `)
+        .or('verification_status.eq.rejected,status.eq.rejected');
+
+    if (year && month) {
+        const { startUtcIso, endUtcIso } = getIstMonthUtcBounds(year, month);
+        query = query
+            .gte('scheduled_at', startUtcIso)
+            .lt('scheduled_at', endUtcIso);
+    }
+
+    const { data, error } = await query.order('rejected_at', { ascending: false });
+    if (error) {
+        console.error("Error fetching rejected classes:", error);
+        return [];
+    }
+
+    return (data || []) as unknown as RejectedClassRecord[];
 }

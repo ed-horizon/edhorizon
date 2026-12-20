@@ -11,7 +11,8 @@ import {
     Activity, Video, Users, AlertCircle, CheckCircle, 
     Clock, MessageSquare, ClipboardList, HelpCircle, Share2, Plus, LogOut, Check, CreditCard, Loader2, Key, CalendarRange
 } from "lucide-react";
-import { cn, formatTime12Hour, ensureAbsoluteUrl, isSubjectMatch } from "@/lib/utils";
+import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts, formatDateTimeInZone, getIstDateTimeParts } from "@/lib/utils";
+import { parseReceiptDateYearMonth } from "@/lib/payment-date";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { 
@@ -27,7 +28,6 @@ import { SessionLogsHistory } from "@/components/features/hr/SessionLogsHistory"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
-import { getLocalDateKey } from "@/lib/date-keys";
 
 type LiveClass = Awaited<ReturnType<typeof getLiveClasses>>[number];
 type Lead = Awaited<ReturnType<typeof getLeads>>[number];
@@ -62,16 +62,26 @@ export default function OperationsDashboard() {
     const [userName, setUserName] = useState("Operations");
 
     // Manual Payment States
+    const initialIstPayment = getIstDateTimeParts();
     const [showManualPayment, setShowManualPayment] = useState(false);
     const [manualStudentId, setManualStudentId] = useState("");
     const [manualAmount, setManualAmount] = useState("");
-    const [manualMonth, setManualMonth] = useState(new Date().getMonth() + 1);
-    const [manualYear, setManualYear] = useState(new Date().getFullYear());
+    const [manualMonth, setManualMonth] = useState(initialIstPayment.month);
+    const [manualYear, setManualYear] = useState(initialIstPayment.year);
     const [manualMethod, setManualMethod] = useState<'bank_transfer' | 'cash' | 'other'>('bank_transfer');
     const [manualTxnId, setManualTxnId] = useState("");
     const [manualSubjectName, setManualSubjectName] = useState("Hindi");
-    const [manualReceiptDate, setManualReceiptDate] = useState("");
+    const [manualReceiptDate, setManualReceiptDate] = useState(initialIstPayment.dateKey);
     const [isSavingManualPayment, setIsSavingManualPayment] = useState(false);
+
+    const handleManualReceiptDateChange = (dateStr: string) => {
+        setManualReceiptDate(dateStr);
+        const parsed = parseReceiptDateYearMonth(dateStr);
+        if (parsed) {
+            setManualMonth(parsed.month);
+            setManualYear(parsed.year);
+        }
+    };
 
     // Quick Password Reset States
     const [showResetPassword, setShowResetPassword] = useState(false);
@@ -219,8 +229,10 @@ export default function OperationsDashboard() {
         toast.success("Parent complaint marked as resolved!");
     };
 
-    const handleDismissAlert = (studentId: string, subjectName: string, startStr: string | null) => {
-        const alertKey = `${studentId}-${subjectName}-${startStr || 'no-cycle'}`;
+    const handleDismissAlert = (studentId: string, subjectName: string, cycleKeyOrStart: string | null) => {
+        const alertKey = cycleKeyOrStart && cycleKeyOrStart.includes(studentId)
+            ? cycleKeyOrStart
+            : `${studentId}-${subjectName}-${cycleKeyOrStart || 'no-cycle'}`;
         const updated = [...dismissedAlerts, alertKey];
         setDismissedAlerts(updated);
         try {
@@ -456,12 +468,15 @@ export default function OperationsDashboard() {
                         console.error("Popup blocked:", e);
                     }
                 }
+                const resetIstPayment = getIstDateTimeParts();
                 setShowManualPayment(false);
                 setManualStudentId("");
                 setManualAmount("");
                 setManualTxnId("");
                 setManualSubjectName("Hindi");
-                setManualReceiptDate("");
+                setManualReceiptDate(resetIstPayment.dateKey);
+                setManualMonth(resetIstPayment.month);
+                setManualYear(resetIstPayment.year);
                 await loadData();
             } else {
                 toast.error(res.error || "Failed to record manual payment.");
@@ -489,7 +504,7 @@ export default function OperationsDashboard() {
         return elapsed > 5 * 60 * 1000 && elapsed < 24 * 60 * 60 * 1000 && !c.tutor_joined_at;
     });
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getIstDateTimeParts().dateKey;
     const activeTeacherLeaves = leaveRequests.filter(leave => {
         return leave.status === 'approved' && 
                leave.student?.role === 'teacher' && 
@@ -497,111 +512,12 @@ export default function OperationsDashboard() {
                todayStr <= leave.end_date;
     });
 
-    const currentMonth = new Date().getMonth();
-    const currentYear = new Date().getFullYear();
-    const feeReminderAlerts = students.filter(student => {
-        // Build active subjects list for this student
-        const activeSubjects: { name: string; classesPerMonth: number }[] = [];
-        const details = student.details;
-        if (details) {
-            activeSubjects.push({
-                name: details.subject_name_1 || "Maths",
-                classesPerMonth: Number(details.classes_per_month) || 12
-            });
-            if (details.subject_name_2) {
-                activeSubjects.push({
-                    name: details.subject_name_2,
-                    classesPerMonth: Number(details.classes_per_month_2) || 0
-                });
-            }
-            if (details.subject_name_3) {
-                activeSubjects.push({
-                    name: details.subject_name_3,
-                    classesPerMonth: Number(details.classes_per_month_3) || 0
-                });
-            }
-            if (details.subject_name_4) {
-                activeSubjects.push({
-                    name: details.subject_name_4,
-                    classesPerMonth: Number(details.classes_per_month_4) || 0
-                });
-            }
-            if (details.subject_name_5) {
-                activeSubjects.push({
-                    name: details.subject_name_5,
-                    classesPerMonth: Number(details.classes_per_month_5) || 0
-                });
-            }
-        } else {
-            activeSubjects.push({
-                name: "Maths",
-                classesPerMonth: Number(student.classes_per_month) || 12
-            });
-        }
-
-        // Check if ANY subject meets the fee reminder alert threshold
-        const alertingSubjects = activeSubjects.filter(sub => {
-            if (sub.classesPerMonth <= 0) return false;
-
-            // Find matching schedule for this subject
-            const matchingSchedule = (student.active_schedules || []).find(sch =>
-                sch.title && sch.title.toLowerCase().includes(sub.name.toLowerCase())
-            ) || student.active_schedule;
-
-            let startStr: string | null = null;
-            let endStr: string | null = null;
-            if (matchingSchedule) {
-                startStr = matchingSchedule.start_date;
-                endStr = matchingSchedule.end_date;
-            }
-
-            // 1. Check if this alert has been manually dismissed by coordinator
-            const alertKey = `${student.id}-${sub.name}-${startStr || 'no-cycle'}`;
-            if (dismissedAlerts.includes(alertKey)) return false;
-
-            // 2. Check if a completed payment has already been recorded for this cycle/month
-            const hasPaid = completedPayments.some(p => {
-                if (p.student_id !== student.id) return false;
-                if (p.subject_name && !isSubjectMatch(p.subject_name, sub.name)) return false;
-
-                if (startStr) {
-                    const pDate = p.receipt_date || p.created_at.split('T')[0];
-                    return pDate >= startStr;
-                }
-                return p.billing_month === (currentMonth + 1) && p.billing_year === currentYear;
-            });
-
-            if (hasPaid) return false;
-
-            // Count completed classes for this subject within its specific cycle date range
-            const completedCount = (student.classes || []).filter((c: any) => {
-                if (c.status !== 'completed') return false;
-
-                let matches = false;
-                if (c.schedule_id && matchingSchedule && c.schedule_id === matchingSchedule.id) {
-                    matches = true;
-                } else if (isSubjectMatch(c.title || "", sub.name)) {
-                    matches = true;
-                }
-
-                if (!matches) return false;
-
-                const classDateStr = getLocalDateKey(c.scheduled_at);
-                if (startStr && endStr) {
-                    return classDateStr >= startStr && classDateStr <= endStr;
-                }
-                
-                // Fallback: current calendar month
-                const currentMonthStr = String(currentMonth + 1).padStart(2, '0');
-                const currentYearStr = String(currentYear);
-                return classDateStr.startsWith(`${currentYearStr}-${currentMonthStr}`);
-            }).length;
-
-            return completedCount >= sub.classesPerMonth - 1;
-        });
-
-        return alertingSubjects.length > 0;
-    });
+    const feeReminderAlerts = students
+        .map(student => ({
+            student,
+            alertingSubjects: computeStudentFeeAlerts(student, completedPayments, dismissedAlerts)
+        }))
+        .filter(item => item.alertingSubjects.length > 0);
 
     return (
         <div className="space-y-8 max-w-[1600px] mx-auto animate-in fade-in duration-700 text-left">
@@ -754,7 +670,7 @@ export default function OperationsDashboard() {
                                                                     <span className="underline">{c.teacher?.full_name || 'N/A'}</span> has NOT joined class!
                                                                 </p>
                                                                 <p className="text-[10px] text-rose-700/80 dark:text-rose-400 mt-0.5">
-                                                                    Student: {c.student?.full_name || 'Student'} • Scheduled: {format(new Date(c.scheduled_at), 'hh:mm a')} ({format(new Date(c.scheduled_at), 'MMM dd')})
+                                                                    Student: {c.student?.full_name || 'Student'} • Scheduled: {formatDateTimeInZone(c.scheduled_at, 'hh:mm a')} ({formatDateTimeInZone(c.scheduled_at, 'MMM dd')})
                                                                 </p>
                                                             </div>
                                                             <a href={ensureAbsoluteUrl(c.meeting_link)} target="_blank" rel="noopener noreferrer">
@@ -774,61 +690,8 @@ export default function OperationsDashboard() {
                                             <div className="space-y-2.5">
                                                 <span className="block text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">💰 Fee Renewal Alerts ({feeReminderAlerts.length})</span>
                                                 <div className="space-y-2">
-                                                    {feeReminderAlerts.map(student => {
-                                                        const details = student.details;
-                                                        const activeSubjects: { name: string; classesPerMonth: number }[] = [];
-                                                        if (details) {
-                                                            activeSubjects.push({ name: details.subject_name_1 || "Maths", classesPerMonth: Number(details.classes_per_month) || 12 });
-                                                            if (details.subject_name_2) activeSubjects.push({ name: details.subject_name_2, classesPerMonth: Number(details.classes_per_month_2) || 0 });
-                                                            if (details.subject_name_3) activeSubjects.push({ name: details.subject_name_3, classesPerMonth: Number(details.classes_per_month_3) || 0 });
-                                                            if (details.subject_name_4) activeSubjects.push({ name: details.subject_name_4, classesPerMonth: Number(details.classes_per_month_4) || 0 });
-                                                            if (details.subject_name_5) activeSubjects.push({ name: details.subject_name_5, classesPerMonth: Number(details.classes_per_month_5) || 0 });
-                                                        } else {
-                                                            activeSubjects.push({ name: "Maths", classesPerMonth: Number(student.classes_per_month) || 12 });
-                                                        }
-
-                                                        const subjectsWithStats = activeSubjects.map(sub => {
-                                                            const matchingSchedule = (student.active_schedules || []).find(sch =>
-                                                                sch.title && sch.title.toLowerCase().includes(sub.name.toLowerCase())
-                                                            ) || student.active_schedule;
-
-                                                            let startStr: string | null = null;
-                                                            let endStr: string | null = null;
-                                                            if (matchingSchedule) {
-                                                                startStr = matchingSchedule.start_date;
-                                                                endStr = matchingSchedule.end_date;
-                                                            }
-
-                                                            const completedCount = (student.classes || []).filter((c: any) => {
-                                                                if (c.status !== 'completed') return false;
-                                                                
-                                                                let matches = false;
-                                                                if (c.schedule_id && matchingSchedule && c.schedule_id === matchingSchedule.id) {
-                                                                    matches = true;
-                                                                } else if (isSubjectMatch(c.title || "", sub.name)) {
-                                                                    matches = true;
-                                                                }
-
-                                                                if (!matches) return false;
-                                                                const classDateStr = getLocalDateKey(c.scheduled_at);
-                                                                if (startStr && endStr) {
-                                                                    return classDateStr >= startStr && classDateStr <= endStr;
-                                                                }
-                                                                const currentMonthStr = String(currentMonth + 1).padStart(2, '0');
-                                                                const currentYearStr = String(currentYear);
-                                                                return classDateStr.startsWith(`${currentYearStr}-${currentMonthStr}`);
-                                                            }).length;
-
-                                                            return {
-                                                                name: sub.name,
-                                                                completed: completedCount,
-                                                                limit: sub.classesPerMonth
-                                                            };
-                                                        });
-
-                                                        const alertingSubjects = subjectsWithStats.filter(s => s.limit > 0 && s.completed >= s.limit - 1);
-                                                        const isLimitReached = alertingSubjects.some(s => s.completed >= s.limit);
-
+                                                    {feeReminderAlerts.map(({ student, alertingSubjects }) => {
+                                                        const isLimitReached = alertingSubjects.some(s => s.isLimitReached);
                                                         const studentPayments = completedPayments.filter(p => p.student_id === student.id);
                                                         const lastPayment = studentPayments.length > 0
                                                             ? [...studentPayments].sort((a, b) => {
@@ -841,13 +704,14 @@ export default function OperationsDashboard() {
                                                         let lastPaidText = "No previous payment record";
                                                         if (lastPayment) {
                                                             try {
-                                                                const payDate = new Date(lastPayment.receipt_date || lastPayment.created_at);
-                                                                const formattedDate = format(payDate, "MMM dd, yyyy");
+                                                                const formattedDate = formatDateTimeInZone(lastPayment.receipt_date || lastPayment.created_at, "MMM dd, yyyy");
                                                                 lastPaidText = `Last Paid: ${formattedDate} (₹${lastPayment.amount} for ${lastPayment.billing_month}/${lastPayment.billing_year})`;
                                                             } catch (e) {
                                                                 lastPaidText = `Last Paid: ₹${lastPayment.amount} (${lastPayment.billing_month}/${lastPayment.billing_year})`;
                                                             }
                                                         }
+
+                                                        const primarySub = alertingSubjects[0];
 
                                                         return (
                                                             <div key={student.id} className={cn("p-3 border rounded-xl text-xs flex justify-between items-center gap-4",
@@ -879,11 +743,7 @@ export default function OperationsDashboard() {
                                                                         variant="ghost"
                                                                         onClick={() => {
                                                                             alertingSubjects.forEach(sub => {
-                                                                                const matchingSchedule = (student.active_schedules || []).find(sch =>
-                                                                                    sch.title && sch.title.toLowerCase().includes(sub.name.toLowerCase())
-                                                                                ) || student.active_schedule;
-                                                                                const startStr = matchingSchedule ? matchingSchedule.start_date : null;
-                                                                                handleDismissAlert(student.id, sub.name, startStr);
+                                                                                handleDismissAlert(student.id, sub.name, sub.cycleKey);
                                                                             });
                                                                         }}
                                                                         className="h-7 text-[9px] font-bold uppercase tracking-wider border border-border/50 text-muted-foreground hover:bg-muted dark:hover:bg-muted/10 rounded-lg px-2.5"
@@ -894,7 +754,8 @@ export default function OperationsDashboard() {
                                                                         size="sm" 
                                                                         onClick={() => {
                                                                             setManualStudentId(student.id);
-                                                                            setManualAmount(String(student.monthly_fee || 4500));
+                                                                            setManualAmount(String(primarySub?.subFee || student.monthly_fee || 4500));
+                                                                            setManualSubjectName(primarySub?.name || "Maths");
                                                                             setShowManualPayment(true);
                                                                         }}
                                                                         className="h-7 text-[9px] font-bold uppercase tracking-wider bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-3"
@@ -1711,15 +1572,28 @@ export default function OperationsDashboard() {
                                 />
                             </div>
 
-                            {/* Month and Year Select */}
+                            {/* Receipt Date Picker (auto-syncs Billing/Revenue Month & Year) */}
+                            <div className="space-y-1.5">
+                                <Label htmlFor="manual-receipt-date">Receipt Date *</Label>
+                                <Input 
+                                    id="manual-receipt-date"
+                                    required
+                                    type="date"
+                                    value={manualReceiptDate}
+                                    onChange={(e) => handleManualReceiptDateChange(e.target.value)}
+                                    className="rounded-xl h-10 text-xs"
+                                />
+                            </div>
+
+                            {/* Month and Year Display (synced from Receipt Date) */}
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="manual-billing-month">Billing Month *</Label>
+                                    <Label htmlFor="manual-billing-month">Revenue Month (from Date)</Label>
                                     <select 
                                         id="manual-billing-month"
                                         value={manualMonth}
-                                        onChange={(e) => setManualMonth(Number(e.target.value))}
-                                        className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background"
+                                        disabled
+                                        className="rounded-xl h-10 border border-muted/50 text-xs px-3 w-full bg-muted/40"
                                     >
                                         {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                                             <option key={m} value={m}>
@@ -1729,15 +1603,14 @@ export default function OperationsDashboard() {
                                     </select>
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="manual-billing-year">Billing Year *</Label>
+                                    <Label htmlFor="manual-billing-year">Revenue Year (from Date)</Label>
                                     <select 
                                         id="manual-billing-year"
                                         value={manualYear}
-                                        onChange={(e) => setManualYear(Number(e.target.value))}
-                                        className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background"
+                                        disabled
+                                        className="rounded-xl h-10 border border-muted/50 text-xs px-3 w-full bg-muted/40"
                                     >
-                                        <option value={new Date().getFullYear()}>{new Date().getFullYear()}</option>
-                                        <option value={new Date().getFullYear() + 1}>{new Date().getFullYear() + 1}</option>
+                                        <option value={manualYear}>{manualYear}</option>
                                     </select>
                                 </div>
                             </div>
@@ -1789,18 +1662,6 @@ export default function OperationsDashboard() {
                                         className="rounded-xl h-10 text-xs mt-1.5"
                                     />
                                 )}
-                            </div>
-
-                            {/* Receipt Date Picker */}
-                            <div className="space-y-1.5">
-                                <Label htmlFor="manual-receipt-date">Receipt Date (Optional, defaults to today)</Label>
-                                <Input 
-                                    id="manual-receipt-date"
-                                    type="date"
-                                    value={manualReceiptDate}
-                                    onChange={(e) => setManualReceiptDate(e.target.value)}
-                                    className="rounded-xl h-10 text-xs"
-                                />
                             </div>
 
                             {/* Transaction ID / Bank Reference */}
