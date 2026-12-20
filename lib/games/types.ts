@@ -1,0 +1,209 @@
+export type GameType =
+    | "balloon_pop"
+    | "monster_sort"
+    | "word_train"
+    | "memory_match"
+    | "frog_hopper";
+
+export interface BalloonPopRound {
+    id: string;
+    prompt: string;
+    speakText?: string;
+    correct: string[];
+    distractors: string[];
+}
+
+export interface BalloonPopConfig {
+    rounds: BalloonPopRound[];
+    theme?: "sky" | "sunset" | "meadow";
+}
+
+export interface MonsterCategory {
+    id: string;
+    label: string;
+    color: "mint" | "coral" | "sky" | "amber";
+}
+
+export interface MonsterSortItem {
+    id: string;
+    label: string;
+    emoji?: string;
+    categoryId: string;
+}
+
+export interface MonsterSortConfig {
+    categories: MonsterCategory[];
+    items: MonsterSortItem[];
+}
+
+export interface WordTrainRound {
+    id: string;
+    prompt: string;
+    hint?: string;
+    emoji?: string;
+    speakText?: string;
+    mode: "letters" | "words";
+    answerParts: string[];
+    distractorParts?: string[];
+}
+
+export interface WordTrainConfig {
+    rounds: WordTrainRound[];
+}
+
+export interface MemoryPair {
+    id: string;
+    left: string;
+    leftEmoji?: string;
+    right: string;
+    rightEmoji?: string;
+}
+
+export interface MemoryMatchConfig {
+    pairs: MemoryPair[];
+}
+
+export interface FrogHopperQuestion {
+    id: string;
+    prompt: string;
+    emoji?: string;
+    speakText?: string;
+    options: string[];
+    correctIndex: number;
+}
+
+export interface FrogHopperConfig {
+    questions: FrogHopperQuestion[];
+}
+
+export type GameConfig =
+    | BalloonPopConfig
+    | MonsterSortConfig
+    | WordTrainConfig
+    | MemoryMatchConfig
+    | FrogHopperConfig;
+
+export interface LearningGame {
+    id: string;
+    game_type: GameType;
+    title: string;
+    description: string;
+    subject: string;
+    grade_level: string;
+    created_by: string | null;
+    created_by_name?: string | null;
+    config: GameConfig;
+    is_shared_template: boolean;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface GameAssignment {
+    id: string;
+    game_id: string;
+    student_id: string;
+    teacher_id: string | null;
+    is_enabled: boolean;
+    assigned_at: string;
+}
+
+export interface GameSession {
+    id: string;
+    game_id: string;
+    student_id: string;
+    mode: "student" | "live";
+    score: number;
+    total: number;
+    stars: number;
+    duration_seconds: number;
+    completed_at: string;
+}
+
+export interface GameFeatureAccessRow {
+    user_id: string;
+    role_scope: "teacher" | "student";
+    enabled: boolean;
+    granted_by: string | null;
+    updated_at: string;
+}
+
+export interface AccessUserSummary {
+    id: string;
+    full_name: string;
+    email: string;
+    role: string;
+    enabled: boolean;
+    assigned_game_count?: number;
+}
+
+export interface GameTypeMeta {
+    type: GameType;
+    name: string;
+    shortName: string;
+    tagline: string;
+    bestFor: string;
+    emoji: string;
+    gradient: string;
+    badgeBg: string;
+    accentColor: string;
+}
+
+export const GAME_TYPE_META: Record<GameType, GameTypeMeta> = {
+    balloon_pop: {
+        type: "balloon_pop",
+        name: "Balloon Pop",
+        shortName: "Balloon Pop",
+        tagline: "Pop the floating balloons that match the prompt!",
+        bestFor: "Sight words, vowels, math facts & quick recognition",
+        emoji: "🎈",
+        gradient: "from-sky-400 via-cyan-400 to-blue-500",
+        badgeBg: "bg-sky-100 text-sky-800 border-sky-200",
+        accentColor: "#0ea5e9",
+    },
+    monster_sort: {
+        type: "monster_sort",
+        name: "Hungry Monster Sort",
+        shortName: "Monster Sort",
+        tagline: "Feed each friendly monster the right words or items!",
+        bestFor: "Grammar groups, odd/even, science & categorization",
+        emoji: "👾",
+        gradient: "from-emerald-400 via-teal-400 to-green-500",
+        badgeBg: "bg-emerald-100 text-emerald-800 border-emerald-200",
+        accentColor: "#10b981",
+    },
+    word_train: {
+        type: "word_train",
+        name: "Word & Sentence Train",
+        shortName: "Word Train",
+        tagline: "Load the train cars in the right order to roll forward!",
+        bestFor: "Spelling, phonics blends, sentences & sequencing",
+        emoji: "🚂",
+        gradient: "from-amber-400 via-orange-400 to-rose-500",
+        badgeBg: "bg-amber-100 text-amber-900 border-amber-200",
+        accentColor: "#f59e0b",
+    },
+    memory_match: {
+        type: "memory_match",
+        name: "Flip & Match Memory",
+        shortName: "Memory Match",
+        tagline: "Flip numbered cards to match pairs together!",
+        bestFor: "Word-picture pairs, opposites, math pairs & languages",
+        emoji: "🃏",
+        gradient: "from-violet-400 via-purple-500 to-fuchsia-500",
+        badgeBg: "bg-violet-100 text-violet-800 border-violet-200",
+        accentColor: "#8b5cf6",
+    },
+    frog_hopper: {
+        type: "frog_hopper",
+        name: "Frog Hopper Treasure",
+        shortName: "Frog Hopper",
+        tagline: "Hop across lily pads by answering questions to reach treasure!",
+        bestFor: "Mental math, phonics quizzes & 5-minute revision",
+        emoji: "🐸",
+        gradient: "from-lime-400 via-emerald-500 to-teal-600",
+        badgeBg: "bg-lime-100 text-lime-900 border-lime-200",
+        accentColor: "#22c55e",
+    },
+};
+
+export const GAME_TYPES_LIST: GameTypeMeta[] = Object.values(GAME_TYPE_META);
