@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getCachedUser } from "@/lib/auth-cache";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
 import { getIstDateTimeParts, getIstMonthUtcBounds, getLocalDateKey } from "@/lib/utils";
 
@@ -11,8 +12,10 @@ import { getIstDateTimeParts, getIstMonthUtcBounds, getLocalDateKey } from "@/li
 export async function getCurrentShiftStatus() {
     noStore();
     try {
-        const supabase = await createClient();
-        const { data: { user } } = await supabase.auth.getUser();
+        const [supabase, user] = await Promise.all([
+            createClient(),
+            getCachedUser(),
+        ]);
         if (!user) return { active: false, shift: null };
 
         const { data, error } = await supabase
