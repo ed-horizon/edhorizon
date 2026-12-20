@@ -11,6 +11,9 @@ import {
     type GameConfig,
     type GameType,
     type LearningGame,
+    type MatchFollowingConfig,
+    type MathBalanceBlock,
+    type MathBalanceConfig,
     type MemoryMatchConfig,
     type MonsterCategory,
     type MonsterSortConfig,
@@ -130,7 +133,7 @@ export function GameBuilderModal({
                             <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2.5">
                                 1. Choose Game Template
                             </label>
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                                 {GAME_TYPES_LIST.map((item) => {
                                     const active = gameType === item.type;
                                     return (
@@ -249,6 +252,18 @@ export function GameBuilderModal({
                         {gameType === "frog_hopper" && (
                             <FrogHopperEditor
                                 config={config as FrogHopperConfig}
+                                onChange={setConfig}
+                            />
+                        )}
+                        {gameType === "math_balance" && (
+                            <MathBalanceEditor
+                                config={config as MathBalanceConfig}
+                                onChange={setConfig}
+                            />
+                        )}
+                        {gameType === "match_following" && (
+                            <MatchFollowingEditor
+                                config={config as MatchFollowingConfig}
                                 onChange={setConfig}
                             />
                         )}
@@ -941,6 +956,335 @@ function FrogHopperEditor({
             >
                 <Plus className="h-4 w-4" /> Add Lily Pad Question
             </button>
+        </div>
+    );
+}
+
+function parseBalanceToken(raw: string): MathBalanceBlock {
+    const trimmed = raw.trim();
+    // Support explicit label:value syntax like "1 kg:1000" or "6 × 4:24"
+    if (trimmed.includes(":")) {
+        const [labelPart, valPart] = trimmed.split(":");
+        const num = Number(valPart?.trim());
+        return { label: labelPart.trim(), value: Number.isFinite(num) ? num : 0 };
+    }
+    // Support simple fractions like "1/4"
+    const fracMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+    if (fracMatch) {
+        const denom = Number(fracMatch[2]);
+        return { label: trimmed, value: denom ? Number(fracMatch[1]) / denom : 0 };
+    }
+    const num = Number(trimmed.replace(/[^0-9.-]/g, ""));
+    return { label: trimmed, value: Number.isFinite(num) ? num : 0 };
+}
+
+function formatBalanceToken(b: MathBalanceBlock): string {
+    const plain = Number(b.label);
+    if (Number.isFinite(plain) && plain === b.value) return b.label;
+    const fracMatch = b.label.match(/^(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+    if (fracMatch && Math.abs(Number(fracMatch[1]) / Number(fracMatch[2]) - b.value) < 0.0001) {
+        return b.label;
+    }
+    return `${b.label}:${b.value}`;
+}
+
+function MathBalanceEditor({
+    config,
+    onChange,
+}: {
+    config: MathBalanceConfig;
+    onChange: (next: MathBalanceConfig) => void;
+}) {
+    const rounds = config.rounds ?? [];
+
+    const updateRound = (
+        idx: number,
+        patch: Partial<MathBalanceConfig["rounds"][number]>
+    ) => {
+        onChange({
+            ...config,
+            rounds: rounds.map((r, i) => (i === idx ? { ...r, ...patch } : r)),
+        });
+    };
+
+    const addRound = () => {
+        onChange({
+            ...config,
+            rounds: [
+                ...rounds,
+                {
+                    id: `mb-${Date.now()}`,
+                    prompt: "Make both sides equal! 10 = 6 + ?",
+                    leftBlocks: [{ label: "10", value: 10 }],
+                    rightFixedBlocks: [{ label: "6", value: 6 }],
+                    choices: [
+                        { label: "2", value: 2 },
+                        { label: "3", value: 3 },
+                        { label: "4", value: 4 },
+                        { label: "5", value: 5 },
+                    ],
+                    showDots: true,
+                },
+            ],
+        });
+    };
+
+    return (
+        <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-600">Scale Theme:</span>
+                    {(["classic", "seesaw", "rocket"] as const).map((theme) => (
+                        <button
+                            key={theme}
+                            type="button"
+                            onClick={() => onChange({ ...config, theme })}
+                            className={`rounded-full px-3 py-1 text-xs font-extrabold capitalize cursor-pointer ${
+                                (config.theme ?? "classic") === theme
+                                    ? "bg-zinc-900 text-white"
+                                    : "bg-slate-100 text-slate-600"
+                            }`}
+                        >
+                            {theme}
+                        </button>
+                    ))}
+                </div>
+                <span className="text-[11px] font-medium text-slate-500">
+                    Tip: Enter numbers, fractions (<code>1/2</code>), or <code>Label:Value</code> (e.g.{" "}
+                    <code>1 kg:1000</code>)
+                </span>
+            </div>
+
+            {rounds.map((round, idx) => (
+                <div
+                    key={round.id}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
+                >
+                    <div className="flex items-center justify-between">
+                        <span className="text-xs font-black uppercase tracking-wider text-sky-700">
+                            Balance Round {idx + 1}
+                        </span>
+                        <div className="flex items-center gap-3">
+                            <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(round.showDots)}
+                                    onChange={(e) =>
+                                        updateRound(idx, { showDots: e.target.checked })
+                                    }
+                                    className="accent-sky-600"
+                                />
+                                Show counting dots
+                            </label>
+                            {rounds.length > 1 && (
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        onChange({
+                                            ...config,
+                                            rounds: rounds.filter((_, i) => i !== idx),
+                                        })
+                                    }
+                                    className="text-rose-500 cursor-pointer"
+                                >
+                                    <Trash2 className="h-4 w-4" />
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    <input
+                        type="text"
+                        value={round.prompt}
+                        onChange={(e) => updateRound(idx, { prompt: e.target.value })}
+                        placeholder="Prompt (e.g. Make both sides equal! 12 = 7 + ?)"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold"
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                            <label className="block text-[11px] font-extrabold text-sky-700 mb-1">
+                                Left Pan (comma separated)
+                            </label>
+                            <input
+                                type="text"
+                                defaultValue={round.leftBlocks.map(formatBalanceToken).join(", ")}
+                                onBlur={(e) =>
+                                    updateRound(idx, {
+                                        leftBlocks: e.target.value
+                                            .split(",")
+                                            .map((s) => s.trim())
+                                            .filter(Boolean)
+                                            .map(parseBalanceToken),
+                                    })
+                                }
+                                placeholder="e.g. 12 or 6 × 4:24"
+                                className="w-full rounded-xl border border-sky-200 bg-sky-50/40 px-3 py-2 text-sm font-semibold"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] font-extrabold text-rose-700 mb-1">
+                                Right Pan Fixed (optional)
+                            </label>
+                            <input
+                                type="text"
+                                defaultValue={round.rightFixedBlocks
+                                    .map(formatBalanceToken)
+                                    .join(", ")}
+                                onBlur={(e) =>
+                                    updateRound(idx, {
+                                        rightFixedBlocks: e.target.value
+                                            .split(",")
+                                            .map((s) => s.trim())
+                                            .filter(Boolean)
+                                            .map(parseBalanceToken),
+                                    })
+                                }
+                                placeholder="e.g. 7 (or leave empty)"
+                                className="w-full rounded-xl border border-rose-200 bg-rose-50/40 px-3 py-2 text-sm font-semibold"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] font-extrabold text-emerald-700 mb-1">
+                                Choice Blocks (comma separated)
+                            </label>
+                            <input
+                                type="text"
+                                defaultValue={round.choices.map(formatBalanceToken).join(", ")}
+                                onBlur={(e) =>
+                                    updateRound(idx, {
+                                        choices: e.target.value
+                                            .split(",")
+                                            .map((s) => s.trim())
+                                            .filter(Boolean)
+                                            .map(parseBalanceToken),
+                                    })
+                                }
+                                placeholder="e.g. 3, 4, 5, 6, 8"
+                                className="w-full rounded-xl border border-emerald-200 bg-emerald-50/40 px-3 py-2 text-sm font-semibold"
+                            />
+                        </div>
+                    </div>
+                </div>
+            ))}
+
+            <button
+                type="button"
+                onClick={addRound}
+                className="inline-flex items-center gap-1.5 rounded-xl border-2 border-dashed border-sky-300 px-4 py-2 text-xs font-extrabold text-sky-700 hover:bg-sky-50 cursor-pointer"
+            >
+                <Plus className="h-4 w-4" /> Add Balance Round
+            </button>
+        </div>
+    );
+}
+
+function MatchFollowingEditor({
+    config,
+    onChange,
+}: {
+    config: MatchFollowingConfig;
+    onChange: (next: MatchFollowingConfig) => void;
+}) {
+    const pairs = config.pairs ?? [];
+
+    const updatePair = (
+        idx: number,
+        patch: Partial<MatchFollowingConfig["pairs"][number]>
+    ) => {
+        onChange({
+            ...config,
+            pairs: pairs.map((p, i) => (i === idx ? { ...p, ...patch } : p)),
+        });
+    };
+
+    const addPair = () => {
+        if (pairs.length >= 8) return;
+        onChange({
+            ...config,
+            pairs: [
+                ...pairs,
+                {
+                    id: `mf-${Date.now()}`,
+                    left: "New Item",
+                    leftEmoji: "✨",
+                    right: "Match",
+                    rightEmoji: "🎯",
+                },
+            ],
+        });
+    };
+
+    return (
+        <div className="space-y-3">
+            <input
+                type="text"
+                value={config.prompt ?? ""}
+                onChange={(e) => onChange({ ...config, prompt: e.target.value })}
+                placeholder="Instruction shown at top (e.g. Match each animal to its home!)"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-bold"
+            />
+
+            {pairs.map((pair, idx) => (
+                <div
+                    key={pair.id}
+                    className="grid grid-cols-12 gap-2 items-center rounded-xl border border-slate-200 bg-white p-2.5"
+                >
+                    <input
+                        type="text"
+                        value={pair.leftEmoji ?? ""}
+                        onChange={(e) => updatePair(idx, { leftEmoji: e.target.value })}
+                        placeholder="🧮"
+                        className="col-span-1 rounded-lg border border-slate-200 px-1 py-1.5 text-center"
+                    />
+                    <input
+                        type="text"
+                        value={pair.left}
+                        onChange={(e) => updatePair(idx, { left: e.target.value })}
+                        placeholder="Left column item"
+                        className="col-span-4 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold"
+                    />
+                    <span className="col-span-1 text-center text-xs font-black text-rose-500">
+                        🔗
+                    </span>
+                    <input
+                        type="text"
+                        value={pair.rightEmoji ?? ""}
+                        onChange={(e) => updatePair(idx, { rightEmoji: e.target.value })}
+                        placeholder="✨"
+                        className="col-span-1 rounded-lg border border-slate-200 px-1 py-1.5 text-center"
+                    />
+                    <input
+                        type="text"
+                        value={pair.right}
+                        onChange={(e) => updatePair(idx, { right: e.target.value })}
+                        placeholder="Matching right item"
+                        className="col-span-4 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold"
+                    />
+                    <button
+                        type="button"
+                        onClick={() =>
+                            onChange({
+                                ...config,
+                                pairs: pairs.filter((_, i) => i !== idx),
+                            })
+                        }
+                        className="col-span-1 flex justify-center text-rose-500 cursor-pointer"
+                    >
+                        <Trash2 className="h-4 w-4" />
+                    </button>
+                </div>
+            ))}
+
+            {pairs.length < 8 && (
+                <button
+                    type="button"
+                    onClick={addPair}
+                    className="inline-flex items-center gap-1.5 rounded-xl border-2 border-dashed border-rose-300 px-4 py-2 text-xs font-extrabold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                >
+                    <Plus className="h-4 w-4" /> Add Matching Pair (up to 8)
+                </button>
+            )}
         </div>
     );
 }

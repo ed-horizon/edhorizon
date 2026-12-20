@@ -60,6 +60,8 @@ const ART_CLASS: Record<GameType, string> = {
     word_train: "game-art-word_train",
     memory_match: "game-art-memory_match",
     frog_hopper: "game-art-frog_hopper",
+    math_balance: "game-art-math_balance",
+    match_following: "game-art-match_following",
 };
 
 export function GamesHubClient({
