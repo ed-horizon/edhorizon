@@ -6,11 +6,21 @@ import { Clock, Play, Square, Loader2 } from "lucide-react";
 import { clockOutShift, getCurrentShiftStatus, toggleShift } from "@/app/(dashboard)/staff-shifts/actions";
 import { toast } from "sonner";
 
-export default function StaffShiftToggle({ role, isSidebar = false }: { role: string; isSidebar?: boolean }) {
-    const [isActive, setIsActive] = useState(false);
-    const [isLoading, setIsLoading] = useState(true);
+export default function StaffShiftToggle({
+    role,
+    isSidebar = false,
+    initialShift,
+}: {
+    role: string;
+    isSidebar?: boolean;
+    initialShift?: { active: boolean; shift: { clock_in: string } | null };
+}) {
+    const [isActive, setIsActive] = useState(Boolean(initialShift?.active && initialShift?.shift));
+    const [isLoading, setIsLoading] = useState(initialShift === undefined);
     const [isPending, setIsPending] = useState(false);
-    const [clockInTime, setClockInTime] = useState<string | null>(null);
+    const [clockInTime, setClockInTime] = useState<string | null>(
+        initialShift?.active && initialShift?.shift ? initialShift.shift.clock_in : null
+    );
     const [elapsedTime, setElapsedTime] = useState("00:00:00");
     const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -19,6 +29,20 @@ export default function StaffShiftToggle({ role, isSidebar = false }: { role: st
 
     useEffect(() => {
         if (!isStaff) {
+            setIsLoading(false);
+            return;
+        }
+
+        if (initialShift !== undefined) {
+            if (initialShift.active && initialShift.shift) {
+                sessionStorage.setItem("wasClockedIn", "true");
+                if (!sessionStorage.getItem("clockInTime")) {
+                    sessionStorage.setItem("clockInTime", initialShift.shift.clock_in);
+                }
+            } else {
+                sessionStorage.removeItem("wasClockedIn");
+                sessionStorage.removeItem("clockInTime");
+            }
             setIsLoading(false);
             return;
         }
@@ -47,7 +71,7 @@ export default function StaffShiftToggle({ role, isSidebar = false }: { role: st
         };
 
         fetchStatus();
-    }, [isStaff]);
+    }, [isStaff, initialShift]);
 
     // Live stopwatch update
     useEffect(() => {

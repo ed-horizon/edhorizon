@@ -2,6 +2,20 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+const STATUS_CACHE_COOKIE = "eh_status_ok";
+const STATUS_CACHE_TTL_MS = 60 * 1000; // 60 seconds
+
+function hasValidStatusCache(request: NextRequest, userId: string): boolean {
+    const raw = request.cookies.get(STATUS_CACHE_COOKIE)?.value;
+    if (!raw) return false;
+    const sep = raw.lastIndexOf(":");
+    if (sep <= 0) return false;
+    const cachedUid = raw.slice(0, sep);
+    const ts = Number(raw.slice(sep + 1));
+    if (cachedUid !== userId || !Number.isFinite(ts)) return false;
+    return Date.now() - ts < STATUS_CACHE_TTL_MS;
+}
+
 export async function updateSession(request: NextRequest) {
     // Cron routes authenticate with their own server-only bearer secret. Let the
     // request reach the route handler without requiring a browser session.
@@ -42,7 +56,14 @@ export async function updateSession(request: NextRequest) {
         data: { user },
     } = await supabase.auth.getUser();
 
-    if (user && !request.nextUrl.pathname.startsWith("/login") && !request.nextUrl.pathname.startsWith("/auth")) {
+    const isAuthRoute =
+        request.nextUrl.pathname.startsWith("/login") ||
+        request.nextUrl.pathname.startsWith("/auth");
+    const isPrefetch =
+        request.headers.get("next-router-prefetch") === "1" ||
+        request.headers.get("purpose") === "prefetch";
+
+    if (user && !isAuthRoute && !isPrefetch && !hasValidStatusCache(request, user.id)) {
         const { data: profile } = await supabase
             .from('profiles')
             .select('role')
@@ -89,8 +110,17 @@ export async function updateSession(request: NextRequest) {
                     expires: cookie.expires
                 });
             });
+            redirectResponse.cookies.delete(STATUS_CACHE_COOKIE);
             return redirectResponse;
         }
+
+        response.cookies.set(STATUS_CACHE_COOKIE, `${user.id}:${Date.now()}`, {
+            httpOnly: true,
+            sameSite: "lax",
+            secure: process.env.NODE_ENV === "production",
+            path: "/",
+            maxAge: Math.floor(STATUS_CACHE_TTL_MS / 1000),
+        });
     }
 
     // If no user and trying to access protected routes, redirect to login

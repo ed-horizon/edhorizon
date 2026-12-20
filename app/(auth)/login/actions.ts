@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { headers } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
 import { ROLE_REDIRECTS } from '@/lib/constants'
 
@@ -117,6 +117,8 @@ export async function signOut() {
             .is('clock_out', null)
     }
     await supabase.auth.signOut()
+    const cookieStore = await cookies()
+    cookieStore.delete('eh_status_ok')
     revalidatePath('/', 'layout')
     redirect('/login')
 }

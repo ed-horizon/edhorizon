@@ -11,16 +11,28 @@ import { createClient } from "@/lib/supabase/client"
 import { signOut } from "@/app/(auth)/login/actions"
 import Link from "next/link"
 import StaffShiftToggle from "@/components/shared/StaffShiftToggle"
+import type { InitialShiftStatus, SidebarInitialUser } from "@/components/shared/Sidebar"
 
-export function MobileNav({ gamesEnabled = false }: { gamesEnabled?: boolean }) {
+export function MobileNav({
+    gamesEnabled = false,
+    initialUser,
+    initialShift,
+}: {
+    gamesEnabled?: boolean;
+    initialUser?: SidebarInitialUser;
+    initialShift?: InitialShiftStatus;
+}) {
     const pathname = usePathname()
-    const [user, setUser] = useState<any>(null)
-    const [role, setRole] = useState("student")
-    const [fullName, setFullName] = useState("")
+    const [user, setUser] = useState<{ id: string; email?: string } | null>(
+        initialUser ? { id: initialUser.id, email: initialUser.email } : null
+    )
+    const [role, setRole] = useState(initialUser?.role || "student")
+    const [fullName, setFullName] = useState(initialUser?.fullName || "")
     const [isOpen, setIsOpen] = useState(false)
-    const supabase = createClient()
 
     useEffect(() => {
+        if (initialUser) return
+        const supabase = createClient()
         const getUser = async () => {
             const { data: { user } } = await supabase.auth.getUser()
             if (user) {
@@ -39,7 +51,7 @@ export function MobileNav({ gamesEnabled = false }: { gamesEnabled?: boolean }) 
             }
         }
         getUser()
-    }, [supabase])
+    }, [initialUser])
 
     const filteredNav = NAV_ITEMS.filter(
         (item) =>
@@ -101,7 +113,7 @@ export function MobileNav({ gamesEnabled = false }: { gamesEnabled?: boolean }) 
 
                         <div className="space-y-4">
                             {/* Staff Shift Toggle Card */}
-                            <StaffShiftToggle role={role} />
+                            <StaffShiftToggle role={role} initialShift={initialShift} />
 
                             <Link href="/settings" onClick={() => setIsOpen(false)}>
                                 <Button variant="ghost" className="h-12 w-full justify-start gap-4 rounded-xl px-4 text-slate-400 hover:bg-white/5 hover:text-white">

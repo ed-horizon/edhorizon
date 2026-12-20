@@ -1,7 +1,7 @@
 import "server-only";
 
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getCachedProfile, getCachedUser } from "@/lib/auth-cache";
 import { getUserFeatureAccess, listFeatureAccess } from "./store";
 import type { AccessUserSummary } from "./types";
 
@@ -74,19 +74,10 @@ async function studentHasEnabledTeacher(studentId: string): Promise<boolean> {
 }
 
 export async function getGamesViewer(): Promise<GamesViewer | null> {
-    const supabase = await createClient();
-    const {
-        data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getCachedUser();
     if (!user) return null;
 
-    const admin = createAdminClient();
-    const { data: profile } = await admin
-        .from("profiles")
-        .select("role, full_name")
-        .eq("id", user.id)
-        .maybeSingle();
-
+    const profile = await getCachedProfile();
     const role = profile?.role || "student";
     const fullName = profile?.full_name || user.email?.split("@")[0] || "User";
     const isAdmin = (ADMIN_ROLES as readonly string[]).includes(role);
