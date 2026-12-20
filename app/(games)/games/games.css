@@ -1,0 +1,99 @@
+/* EdHorizon Games — Premium Frosted Glass & Painterly Bento Theme
+   Scoped strictly to the standalone /games module. */
+
+.games-canvas {
+    position: relative;
+    min-height: 100vh;
+    background-color: #ecebef;
+    background-image:
+        radial-gradient(62% 55% at 14% 92%, rgba(244, 198, 194, 0.72) 0%, rgba(244, 198, 194, 0) 68%),
+        radial-gradient(58% 54% at 88% 88%, rgba(208, 196, 236, 0.78) 0%, rgba(208, 196, 236, 0) 68%),
+        radial-gradient(50% 45% at 52% 8%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0) 70%),
+        radial-gradient(45% 40% at 86% 18%, rgba(235, 232, 242, 0.6) 0%, rgba(235, 232, 242, 0) 70%);
+    color: #18181b;
+}
+
+.games-glass {
+    background: rgba(255, 255, 255, 0.58);
+    backdrop-filter: blur(26px);
+    -webkit-backdrop-filter: blur(26px);
+    border: 1.5px solid rgba(255, 255, 255, 0.82);
+    box-shadow:
+        0 12px 36px -12px rgba(45, 38, 72, 0.08),
+        inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.games-glass-strong {
+    background: rgba(255, 255, 255, 0.76);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    border: 1.5px solid rgba(255, 255, 255, 0.92);
+    box-shadow:
+        0 18px 44px -14px rgba(45, 38, 72, 0.1),
+        inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.games-dot-grid {
+    background-image: radial-gradient(rgba(120, 113, 138, 0.16) 1px, transparent 1px);
+    background-size: 16px 16px;
+}
+
+.games-orb {
+    background: radial-gradient(
+        circle at 32% 28%,
+        #ffe4d6 0%,
+        #f7a38e 38%,
+        #ef7158 72%,
+        #d9534f 100%
+    );
+    box-shadow:
+        0 10px 26px -6px rgba(239, 113, 88, 0.55),
+        inset -4px -5px 12px rgba(176, 46, 52, 0.25),
+        inset 3px 3px 8px rgba(255, 255, 255, 0.75);
+}
+
+/* Painterly watercolor-style ambient art canvases for the 5 game types */
+.game-art-balloon_pop {
+    background:
+        radial-gradient(68% 72% at 22% 26%, rgba(122, 134, 198, 0.65) 0%, transparent 65%),
+        radial-gradient(75% 65% at 72% 38%, rgba(247, 152, 206, 0.82) 0%, transparent 64%),
+        radial-gradient(64% 68% at 52% 84%, rgba(255, 238, 224, 0.96) 0%, transparent 62%),
+        radial-gradient(50% 55% at 92% 16%, rgba(169, 206, 248, 0.78) 0%, transparent 60%),
+        linear-gradient(155deg, #c7d4ee 0%, #f7cce0 52%, #fef4ee 100%);
+}
+
+.game-art-monster_sort {
+    background:
+        radial-gradient(72% 65% at 28% 24%, rgba(250, 179, 146, 0.78) 0%, transparent 64%),
+        radial-gradient(76% 68% at 74% 36%, rgba(102, 204, 154, 0.78) 0%, transparent 64%),
+        radial-gradient(66% 62% at 48% 88%, rgba(242, 252, 245, 0.96) 0%, transparent 62%),
+        radial-gradient(48% 50% at 88% 78%, rgba(174, 228, 210, 0.72) 0%, transparent 60%),
+        linear-gradient(145deg, #f9d5c2 0%, #bde8cf 55%, #f5fcf7 100%);
+}
+
+.game-art-word_train {
+    background:
+        radial-gradient(70% 66% at 68% 28%, rgba(248, 156, 98, 0.85) 0%, transparent 64%),
+        radial-gradient(66% 62% at 24% 48%, rgba(246, 196, 154, 0.75) 0%, transparent 62%),
+        radial-gradient(62% 62% at 48% 88%, rgba(255, 248, 238, 0.95) 0%, transparent 62%),
+        radial-gradient(52% 48% at 86% 74%, rgba(241, 128, 118, 0.65) 0%, transparent 60%),
+        linear-gradient(150deg, #f3d7c3 0%, #f9b98c 54%, #fff6ec 100%);
+}
+
+.game-art-memory_match {
+    background:
+        radial-gradient(70% 66% at 30% 24%, rgba(164, 146, 228, 0.76) 0%, transparent 64%),
+        radial-gradient(66% 62% at 76% 36%, rgba(244, 168, 186, 0.78) 0%, transparent 64%),
+        radial-gradient(64% 62% at 54% 88%, rgba(248, 244, 255, 0.95) 0%, transparent 62%),
+        radial-gradient(52% 52% at 18% 78%, rgba(168, 208, 238, 0.74) 0%, transparent 60%),
+        linear-gradient(150deg, #cfd6f4 0%, #ebc8df 54%, #f8f5fc 100%);
+}
+
+.game-art-frog_hopper {
+    background:
+        radial-gradient(72% 64% at 64% 26%, rgba(140, 202, 186, 0.78) 0%, transparent 64%),
+        radial-gradient(64% 60% at 24% 58%, rgba(244, 184, 142, 0.65) 0%, transparent 62%),
+        radial-gradient(68% 66% at 50% 88%, rgba(246, 252, 248, 0.96) 0%, transparent 62%),
+        radial-gradient(52% 50% at 86% 68%, rgba(168, 218, 198, 0.75) 0%, transparent 60%),
+        linear-gradient(150deg, #d7e8de 0%, #e7dcd0 52%, #f4fbf8 100%);
+}
