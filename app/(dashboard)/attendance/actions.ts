@@ -18,6 +18,7 @@ import {
 } from "@/lib/r2";
 import { executeFinalizeClassSession } from "@/lib/attendance-finalize";
 import { fetchBatchOnlyStudentIds } from "@/lib/teacher-batch-filter";
+import { validateClassDurationHours } from "@/lib/class-duration";
 
 const MAX_R2_FILE_SIZE = 20 * 1024 * 1024;
 const ALLOWED_R2_MIME_TYPES = new Set([
@@ -559,6 +560,11 @@ export async function createLiveClass(payload: {
         return { error: "User not authenticated" };
     }
 
+    const durationCheck = validateClassDurationHours(payload.duration_hours ?? 1.0);
+    if (!durationCheck.ok) {
+        return { error: durationCheck.error };
+    }
+
     try {
         // Check user's role to determine if they can override teacher_id
         const { data: profile } = await supabase
@@ -611,7 +617,7 @@ export async function createLiveClass(payload: {
             module_id: payload.module_id || null,
             course_id: payload.course_id || null,
             student_id: payload.student_id,
-            duration_hours: payload.duration_hours || 1.0,
+            duration_hours: durationCheck.hours,
             teacher_id: teacherId
         };
 

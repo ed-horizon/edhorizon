@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { parseStudentIdAndMobile, parseIstDateTimeToUtcIso } from "@/lib/utils"
+import { CLASS_DURATION_OPTIONS, normalizeDurationOptionValue } from "@/lib/class-duration"
 
 export function CreateLiveClassDialog({
     preselectedStudentId,
@@ -46,7 +47,7 @@ export function CreateLiveClassDialog({
     const [meetingLink, setMeetingLink] = useState("")
     const [scheduledDate, setScheduledDate] = useState("")
     const [scheduledTime, setScheduledTime] = useState("")
-    const [durationHours, setDurationHours] = useState("1.0")
+    const [durationHours, setDurationHours] = useState("1")
     const [notes, setNotes] = useState("")
     const [isCompensation, setIsCompensation] = useState(true)
 
@@ -164,7 +165,7 @@ export function CreateLiveClassDialog({
                 setMeetingLink("")
                 setScheduledDate("")
                 setScheduledTime("")
-                setDurationHours("1.0")
+                setDurationHours("1")
                 setNotes("")
                 setIsCompensation(true)
                 if (isAdminOrOps) setSelectedTeacherId("")
@@ -318,16 +319,21 @@ export function CreateLiveClassDialog({
                         <Label htmlFor="duration" className="font-bold text-[10px] uppercase tracking-widest opacity-60 flex items-center gap-2 text-foreground">
                             <Clock size={12} className="text-indigo-500" /> Duration (Hours)
                         </Label>
-                        <Input 
-                            id="duration" 
-                            type="number" 
-                            step="0.5" 
-                            value={durationHours}
-                            onChange={(e) => setDurationHours(e.target.value)}
-                            min="0.5" 
-                            required 
-                            className="h-12 rounded-2xl border-2 border-muted/30 focus:border-indigo-600/30 transition-all font-bold" 
-                        />
+                        <Select
+                            value={normalizeDurationOptionValue(durationHours)}
+                            onValueChange={(value) => setDurationHours(value)}
+                        >
+                            <SelectTrigger id="duration" className="h-12 rounded-2xl border-2 border-muted/30 bg-background text-sm font-bold">
+                                <SelectValue placeholder="Choose duration..." />
+                            </SelectTrigger>
+                            <SelectContent className="rounded-2xl border-2 border-border/40">
+                                {CLASS_DURATION_OPTIONS.map((option) => (
+                                    <SelectItem key={option.value} value={option.value} className="rounded-xl mt-1">
+                                        {option.label}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                     </div>
 
                     {/* Feedback / Notes */}
