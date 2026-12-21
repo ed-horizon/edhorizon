@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { getCachedProfile, getCachedUser } from "@/lib/auth-cache";
+import { getCachedActiveTeachers } from "@/lib/reference-cache";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
 import { isAfter } from "date-fns";
@@ -676,44 +677,9 @@ export async function cancelLiveClass(classId: string) {
 
 
 export async function getAllTeachers() {
-    noStore();
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getCachedUser();
     if (!user) return [];
-
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
-    const currentUserRole = profile?.role || 'student';
-
-    const adminClient = createAdminClient();
-    const { data, error } = await adminClient
-        .from('profiles')
-        .select(`
-            id, 
-            full_name, 
-            email,
-            staff_details (
-                status
-            )
-        `)
-        .eq('role', 'teacher')
-        .order('full_name', { ascending: true });
-
-    if (error) {
-        console.error("getAllTeachers error:", error);
-        return [];
-    }
-
-    const filtered = filterActiveTutors(data || []);
-
-    return filtered.map(t => ({
-        id: t.id,
-        full_name: t.full_name,
-        email: t.email
-    }));
+    return await getCachedActiveTeachers();
 }
 
 export async function getAllStudentsAdmin() {
@@ -769,8 +735,10 @@ export async function getAllStudentsAdmin() {
 }
 
 export async function getCurrentProfile() {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const [supabase, user] = await Promise.all([
+        createClient(),
+        getCachedUser(),
+    ]);
     if (!user) return null;
 
     const { data: profile, error } = await supabase
@@ -1170,53 +1138,54 @@ export async function getTeacherRequestsData() {
 }
 
 export async function getAllRequestsData() {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const [supabase, user, profile] = await Promise.all([
+        createClient(),
+        getCachedUser(),
+        getCachedProfile(),
+    ]);
     if (!user) return { rescheduleRequests: [], leaveRequests: [] };
 
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
     const currentUserRole = profile?.role || 'student';
 
-    const { data: rescheduleRequests, error: resError } = await supabase
-        .from('reschedule_requests')
-        .select(`
-            *,
-            class:live_classes(title, scheduled_at),
-            student:profiles!student_id(
-                full_name, 
-                email,
-                student_details!student_details_id_fkey(status)
-            ),
-            teacher:profiles!teacher_id(
-                full_name,
-                staff_details (status)
-            )
-        `)
-        .order('created_at', { ascending: false });
+    const [
+        { data: rescheduleRequests, error: resError },
+        { data: leaveRequests, error: leaveError },
+    ] = await Promise.all([
+        supabase
+            .from('reschedule_requests')
+            .select(`
+                *,
+                class:live_classes(title, scheduled_at),
+                student:profiles!student_id(
+                    full_name, 
+                    email,
+                    student_details!student_details_id_fkey(status)
+                ),
+                teacher:profiles!teacher_id(
+                    full_name,
+                    staff_details (status)
+                )
+            `)
+            .order('created_at', { ascending: false }),
+        supabase
+            .from('student_leaves')
+            .select(`
+                *,
+                student:profiles!student_id(
+                    full_name, 
+                    email, 
+                    role,
+                    student_details!student_details_id_fkey(status)
+                ),
+                teacher:profiles!teacher_id(
+                    full_name,
+                    staff_details (status)
+                )
+            `)
+            .order('created_at', { ascending: false }),
+    ]);
 
     if (resError) console.error("Error fetching all reschedule requests:", resError);
-
-    const { data: leaveRequests, error: leaveError } = await supabase
-        .from('student_leaves')
-        .select(`
-            *,
-            student:profiles!student_id(
-                full_name, 
-                email, 
-                role,
-                student_details!student_details_id_fkey(status)
-            ),
-            teacher:profiles!teacher_id(
-                full_name,
-                staff_details (status)
-            )
-        `)
-        .order('created_at', { ascending: false });
-
     if (leaveError) console.error("Error fetching all leave requests:", leaveError);
 
     const filteredRescheduleRequests = (rescheduleRequests || []).filter(r => {

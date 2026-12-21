@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { getCachedProfile } from "@/lib/auth-cache";
 import {
     getLiveClasses,
@@ -11,9 +12,12 @@ import {
     getLastCompletedPayments,
 } from "@/app/(dashboard)/payments/actions";
 import { getLeads } from "@/app/(dashboard)/sales/actions";
+import DashboardLoading from "../loading";
 import OperationsDashboardClient from "./OperationsDashboardClient";
 
-export default async function OperationsDashboard() {
+export const dynamic = "force-dynamic";
+
+async function OperationsDashboardLoader() {
     const [
         profile,
         fetchedClasses,
@@ -68,5 +72,13 @@ export default async function OperationsDashboard() {
                 userName,
             }}
         />
+    );
+}
+
+export default function OperationsDashboard() {
+    return (
+        <Suspense fallback={<DashboardLoading />}>
+            <OperationsDashboardLoader />
+        </Suspense>
     );
 }
