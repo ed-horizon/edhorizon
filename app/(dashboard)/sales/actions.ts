@@ -2,21 +2,19 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { revalidatePath, unstable_noStore as noStore } from "next/cache";
+import { revalidatePath, revalidateTag, unstable_noStore as noStore } from "next/cache";
+import { getCachedProfile, getCachedUser } from "@/lib/auth-cache";
+import { CACHE_TAGS, getCachedPipelineStages } from "@/lib/reference-cache";
 
 export async function getLeads(showAll = false) {
     noStore();
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const [supabase, user, profile] = await Promise.all([
+        createClient(),
+        getCachedUser(),
+        getCachedProfile(),
+    ]);
 
     if (!user) return [];
-
-    // Fetch user's role to determine default access
-    const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
 
     const canViewAllLeads = ["super_admin", "admin", "sales_head", "hr"].includes(profile?.role || "");
     const shouldViewAllLeads = showAll && canViewAllLeads;
@@ -38,18 +36,7 @@ export async function getLeads(showAll = false) {
 }
 
 export async function getPipelineStages() {
-    const supabase = await createClient();
-    const { data: stages, error } = await supabase
-        .from("pipeline_stages")
-        .select("*")
-        .order("order_index", { ascending: true });
-
-    if (error) {
-        console.error("Error fetching stages:", error);
-        return [];
-    }
-    console.log(">>> [DEBUG] getPipelineStages returned count:", stages?.length, "records:", stages);
-    return stages;
+    return await getCachedPipelineStages();
 }
 
 export async function addPipelineStage(label: string) {
@@ -80,6 +67,7 @@ export async function addPipelineStage(label: string) {
         return { error: error.message };
     }
 
+    revalidateTag(CACHE_TAGS.PIPELINE_STAGES, "max");
     revalidatePath("/sales", "page");
     return { success: true };
 }
@@ -100,6 +88,7 @@ export async function updateLeadStatus(leadId: string, status: string) {
         return { error: error.message };
     }
 
+    revalidateTag(CACHE_TAGS.PIPELINE_STAGES, "max");
     revalidatePath("/sales", "page");
     return { success: true };
 }
@@ -136,6 +125,7 @@ export async function updateLead(leadId: string, data: any) {
         return { error: error.message };
     }
 
+    revalidateTag(CACHE_TAGS.PIPELINE_STAGES, "max");
     revalidatePath("/sales", "page");
     return { success: true };
 }
@@ -206,6 +196,7 @@ export async function addLead(formData: FormData) {
         return { error: error.message };
     }
 
+    revalidateTag(CACHE_TAGS.PIPELINE_STAGES, "max");
     revalidatePath("/sales", "page");
     return { success: true };
 }
@@ -273,6 +264,7 @@ export async function addLeadNote(leadId: string, content: string) {
         return { error: error.message };
     }
 
+    revalidateTag(CACHE_TAGS.PIPELINE_STAGES, "max");
     revalidatePath("/sales", "page");
     return { success: true };
 }

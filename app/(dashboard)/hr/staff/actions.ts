@@ -2,7 +2,8 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { CACHE_TAGS } from "@/lib/reference-cache";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatStudentIdAndMobile } from "@/lib/utils";
@@ -154,6 +155,7 @@ export async function createStaffMember(data: {
         }
     }
 
+    revalidateTag(CACHE_TAGS.TEACHERS, "max");
     revalidatePath("/hr/staff");
     return { success: true };
 }
@@ -245,6 +247,7 @@ export async function updateStaffMember(id: string, data: {
         if (detailsError) return { error: detailsError.message };
     }
 
+    revalidateTag(CACHE_TAGS.TEACHERS, "max");
     revalidatePath("/hr/staff");
     return { success: true };
 }
@@ -284,6 +287,7 @@ export async function updateStaffStatus(id: string, status: string) {
 
     if (statusError) return { error: statusError.message };
 
+    revalidateTag(CACHE_TAGS.TEACHERS, "max");
     revalidatePath("/hr/staff");
     return { success: true };
 }
@@ -402,6 +406,7 @@ export async function createStudentMember(data: {
         }
     }
 
+    revalidateTag(CACHE_TAGS.TEACHERS, "max");
     revalidatePath("/(dashboard)", "layout");
     return { success: true };
 }
@@ -537,6 +542,7 @@ export async function updateStudentMember(id: string, data: {
 
     if (detailError) return { error: detailError.message };
 
+    revalidateTag(CACHE_TAGS.TEACHERS, "max");
     revalidatePath("/(dashboard)", "layout");
     return { success: true };
 }
@@ -623,6 +629,7 @@ export async function updateStudentStatus(id: string, status: string) {
     }
 
     revalidatePath("/hr/students");
+    revalidateTag(CACHE_TAGS.TEACHERS, "max");
     revalidatePath("/(dashboard)", "layout");
     return { success: true };
 }

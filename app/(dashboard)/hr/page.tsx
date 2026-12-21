@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Users, CreditCard, Clock, AlertTriangle, ShieldAlert, Award, FileText, CheckCircle2, UsersRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
@@ -16,6 +17,11 @@ import { PostClassLogModal } from "@/components/features/teacher/PostClassLogMod
 import { Button } from "@/components/ui/button";
 import { HRLeavesQueue } from "@/components/features/hr/HRLeavesQueue";
 
+async function HRSessionLogsSection() {
+    const completedClasses = await getAllCompletedClassLogs();
+    return <SessionLogsHistory completedClasses={completedClasses} />;
+}
+
 export default async function HRDashboard() {
     const supabase = await createClient();
     const now = new Date();
@@ -25,7 +31,6 @@ export default async function HRDashboard() {
     const [
         profile,
         pendingClasses,
-        completedClasses,
         { data: staffDetailsList },
         { data: rawRecentStaff },
         { data: activeRun },
@@ -34,7 +39,6 @@ export default async function HRDashboard() {
     ] = await Promise.all([
         getCachedProfile(),
         getPendingClassVerifications(),
-        getAllCompletedClassLogs(),
         supabase.from('staff_details').select('status'),
         supabase
             .from('profiles')
@@ -377,9 +381,22 @@ export default async function HRDashboard() {
 
             </div>
 
-            {/* Historical Session Logs */}
+            {/* Historical Session Logs (streamed via Suspense so top KPIs & alerts render immediately) */}
             <div className="w-full pt-4">
-                <SessionLogsHistory completedClasses={completedClasses} />
+                <Suspense
+                    fallback={
+                        <div className="rounded-[2rem] border border-border/40 bg-card p-8 space-y-4 animate-pulse">
+                            <div className="h-5 w-48 rounded bg-muted" />
+                            <div className="space-y-3">
+                                <div className="h-12 w-full rounded-xl bg-muted/60" />
+                                <div className="h-12 w-full rounded-xl bg-muted/60" />
+                                <div className="h-12 w-full rounded-xl bg-muted/60" />
+                            </div>
+                        </div>
+                    }
+                >
+                    <HRSessionLogsSection />
+                </Suspense>
             </div>
         </div>
     );
