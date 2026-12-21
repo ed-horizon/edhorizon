@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge"
 import { format, parseISO } from "date-fns"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog"
 import { formatTime12Hour, parseStudentIdAndMobile } from "@/lib/utils"
+import { getDurationOptionsWithCurrent, normalizeDurationOptionValue } from "@/lib/class-duration"
 import {
   Select,
   SelectContent,
@@ -568,7 +569,21 @@ export function ManageSchedulesDialog({ initialSchedule, trigger, onSuccess }: M
                                     <Label className="font-bold text-[10px] uppercase tracking-widest opacity-60 flex items-center gap-2 text-foreground">
                                         <Clock size={12} className="text-indigo-500" /> Duration (Hrs)
                                     </Label>
-                                    <Input type="number" step="0.5" min="0.5" required value={durationPattern} onChange={e => setDurationPattern(Number(e.target.value))} className="h-12 rounded-2xl border-2 border-muted/30 focus:border-indigo-600/30 transition-all font-bold" />
+                                    <Select
+                                        value={normalizeDurationOptionValue(durationPattern)}
+                                        onValueChange={(value) => setDurationPattern(Number(value))}
+                                    >
+                                        <SelectTrigger className="h-12 rounded-2xl border-2 border-muted/30 bg-background text-sm font-bold">
+                                            <SelectValue placeholder="Choose duration..." />
+                                        </SelectTrigger>
+                                        <SelectContent className="rounded-2xl border-2 border-border/40">
+                                            {getDurationOptionsWithCurrent(durationPattern).map((option) => (
+                                                <SelectItem key={option.value} value={option.value} className="rounded-xl mt-1">
+                                                    {option.label}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                             </div>
 
