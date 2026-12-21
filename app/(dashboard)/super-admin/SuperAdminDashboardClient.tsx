@@ -9,7 +9,8 @@ import {
     Users, DollarSign, Activity, TrendingUp, Briefcase, 
     AlertCircle, CheckCircle2, Star, BarChart3, Clock, Check, ShieldAlert, Video, Calendar, Loader2
 } from "lucide-react";
-import { cn, formatTime12Hour, getRoleDisplayName } from "@/lib/utils";
+import { cn, formatDateTimeInZone, formatTime12Hour, getRoleDisplayName } from "@/lib/utils";
+import { isInEscalatedMissedAttendanceWindow, isUnfinalizedLiveClassStatus } from "@/lib/attendance-alerts";
 import { getSuperAdminAnalytics } from "./actions";
 import { getSuperAdminShiftReport } from "@/app/(dashboard)/staff-shifts/actions";
 import Link from "next/link";
@@ -18,6 +19,7 @@ import {
     updateRescheduleStatus, updateLeaveStatus, getStudentsWithClasses, getAllTeachers
 } from "@/app/(dashboard)/attendance/actions";
 import { StudentClassMonitor } from "@/components/features/operations/StudentClassMonitor";
+import { PostClassLogModal } from "@/components/features/teacher/PostClassLogModal";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
@@ -203,11 +205,15 @@ export default function SuperAdminDashboardClient({
 
     const nowTime = new Date().getTime();
     const lateTutorAlerts = classes.filter(c => {
-        if (c.status !== 'scheduled' && c.status !== 'ongoing') return false;
+        if (!isUnfinalizedLiveClassStatus(c.status)) return false;
         const startTime = new Date(c.scheduled_at).getTime();
         const elapsed = nowTime - startTime;
         return elapsed > 5 * 60 * 1000 && elapsed < 24 * 60 * 60 * 1000 && !c.tutor_joined_at;
     });
+    const missingAttendanceClasses = classes.filter(c =>
+        isUnfinalizedLiveClassStatus(c.status) &&
+        isInEscalatedMissedAttendanceWindow(c.scheduled_at, nowTime)
+    );
 
     return (
         <div className="space-y-8 max-w-[1600px] mx-auto animate-in fade-in duration-700">
@@ -531,31 +537,73 @@ export default function SuperAdminDashboardClient({
             </div>
 
             {/* REAL-TIME OPERATIONS MONITOR (Founder Control Room Alerts) */}
-            {lateTutorAlerts.length > 0 && (
+            {(lateTutorAlerts.length > 0 || missingAttendanceClasses.length > 0) && (
                 <div className="grid grid-cols-1 gap-6">
-                    {/* Late Tutor Alerts Card */}
-                    <Card className="rounded-[2.5rem] border-2 border-rose-500/20 dark:border-rose-950/40 shadow-xl overflow-hidden bg-card">
-                        <CardHeader className="bg-rose-50/50 dark:bg-rose-950/10 border-b border-border/10 pb-4">
-                            <CardTitle className="text-base font-bold flex items-center gap-2 text-rose-950 dark:text-rose-100">
-                                <AlertCircle className="text-rose-600 animate-pulse" size={18} />
-                                <span>Tutor Late & No-Show Alerts</span>
-                            </CardTitle>
-                            <CardDescription className="text-xs">Tutors who have not joined classes 5+ minutes after scheduled start.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="p-5 space-y-3">
-                            {lateTutorAlerts.map(c => (
-                                <div key={c.id} className="p-3 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/30 rounded-xl text-xs flex justify-between items-center gap-4 animate-pulse">
-                                    <div>
-                                        <p className="font-bold text-rose-950 dark:text-rose-200">Tutor: {c.teacher?.full_name || 'N/A'}</p>
-                                        <p className="text-[10px] text-rose-700/80 dark:text-rose-400 mt-0.5">
-                                            Student: {c.student?.full_name || 'Student'} • Scheduled: {format(new Date(c.scheduled_at), 'hh:mm a')} ({format(new Date(c.scheduled_at), 'MMM dd')})
-                                        </p>
+                    {/* Escalated Missing Attendance (24h+) */}
+                    {missingAttendanceClasses.length > 0 && (
+                        <Card className="rounded-[2.5rem] border-2 border-rose-500/30 dark:border-rose-950/50 shadow-xl overflow-hidden bg-card">
+                            <CardHeader className="bg-rose-50/60 dark:bg-rose-950/15 border-b border-border/10 pb-4">
+                                <CardTitle className="text-base font-bold flex items-center gap-2 text-rose-950 dark:text-rose-100">
+                                    <AlertCircle className="text-rose-600" size={18} />
+                                    <span>Forgot Attendance Alert (24h+ Past Window)</span>
+                                </CardTitle>
+                                <CardDescription className="text-xs">
+                                    {missingAttendanceClasses.length} past class(es) exceeded the 24-hour tutor marking window and require HR/Admin logging.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="p-5 space-y-3">
+                                {missingAttendanceClasses.map(c => (
+                                    <div key={c.id} className="p-3.5 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/30 rounded-xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                        <div>
+                                            <p className="font-bold text-rose-950 dark:text-rose-200">
+                                                {c.teacher?.full_name || 'N/A'} — {c.student?.full_name || 'Student'}
+                                            </p>
+                                            <p className="text-[10px] text-rose-700/80 dark:text-rose-400 mt-0.5">
+                                                {c.title} • Scheduled: {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')} ({c.status})
+                                            </p>
+                                        </div>
+                                        <PostClassLogModal
+                                            classId={c.id}
+                                            studentId={c.student_id || c.student?.id || ""}
+                                            studentName={c.student?.full_name || 'Student'}
+                                            onSuccess={() => loadOperationalData()}
+                                            trigger={
+                                                <Button size="sm" className="h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase px-3 shrink-0">
+                                                    Log Session
+                                                </Button>
+                                            }
+                                        />
                                     </div>
-                                    <Badge className="bg-rose-600 text-white font-bold text-[9px] uppercase px-2.5 py-0.5 border-none">Late 5m+</Badge>
-                                </div>
-                            ))}
-                        </CardContent>
-                    </Card>
+                                ))}
+                            </CardContent>
+                        </Card>
+                    )}
+
+                    {/* Late Tutor Alerts Card */}
+                    {lateTutorAlerts.length > 0 && (
+                        <Card className="rounded-[2.5rem] border-2 border-rose-500/20 dark:border-rose-950/40 shadow-xl overflow-hidden bg-card">
+                            <CardHeader className="bg-rose-50/50 dark:bg-rose-950/10 border-b border-border/10 pb-4">
+                                <CardTitle className="text-base font-bold flex items-center gap-2 text-rose-950 dark:text-rose-100">
+                                    <AlertCircle className="text-rose-600 animate-pulse" size={18} />
+                                    <span>Tutor Late & No-Show Alerts</span>
+                                </CardTitle>
+                                <CardDescription className="text-xs">Tutors who have not joined classes 5+ minutes after scheduled start.</CardDescription>
+                            </CardHeader>
+                            <CardContent className="p-5 space-y-3">
+                                {lateTutorAlerts.map(c => (
+                                    <div key={c.id} className="p-3 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/30 rounded-xl text-xs flex justify-between items-center gap-4 animate-pulse">
+                                        <div>
+                                            <p className="font-bold text-rose-950 dark:text-rose-200">Tutor: {c.teacher?.full_name || 'N/A'}</p>
+                                            <p className="text-[10px] text-rose-700/80 dark:text-rose-400 mt-0.5">
+                                                Student: {c.student?.full_name || 'Student'} • Scheduled: {format(new Date(c.scheduled_at), 'hh:mm a')} ({format(new Date(c.scheduled_at), 'MMM dd')})
+                                            </p>
+                                        </div>
+                                        <Badge className="bg-rose-600 text-white font-bold text-[9px] uppercase px-2.5 py-0.5 border-none">Late 5m+</Badge>
+                                    </div>
+                                ))}
+                            </CardContent>
+                        </Card>
+                    )}
                 </div>
             )}
             {/* Student centric scheduling & cancellation monitor */}

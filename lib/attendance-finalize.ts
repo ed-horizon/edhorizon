@@ -50,7 +50,7 @@ export async function executeFinalizeClassSession(payload: FinalizeAttendancePay
     // Fetch the target live class session
     const { data: classObj, error: fetchError } = await supabase
         .from('live_classes')
-        .select('id, status, verification_status, scheduled_at, tutor_joined_at, student_joined_at')
+        .select('id, student_id, status, verification_status, scheduled_at, tutor_joined_at, student_joined_at')
         .eq('id', classId)
         .maybeSingle();
 
@@ -78,9 +78,16 @@ export async function executeFinalizeClassSession(payload: FinalizeAttendancePay
         }
     }
 
-    // Upsert individual student attendance records
-    for (const att of studentAttendances) {
-        if (!att?.studentId) continue;
+    // Upsert individual student attendance records (falling back to live_classes.student_id if omitted)
+    const validEntries = studentAttendances.filter((att) => Boolean(att?.studentId));
+    const entriesToUpsert: StudentAttendanceEntry[] =
+        validEntries.length > 0
+            ? validEntries
+            : classObj.student_id
+              ? [{ studentId: classObj.student_id, status: 'present' }]
+              : [];
+
+    for (const att of entriesToUpsert) {
         const { error: attError } = await supabase
             .from('student_attendance')
             .upsert({
@@ -123,6 +130,12 @@ export async function executeFinalizeClassSession(payload: FinalizeAttendancePay
     }
 
     try {
+        revalidatePath('/teacher', 'page');
+        revalidatePath('/hr', 'page');
+        revalidatePath('/operations', 'page');
+        revalidatePath('/admin', 'page');
+        revalidatePath('/super-admin', 'page');
+        revalidatePath('/class-logs', 'page');
         revalidatePath('/(dashboard)', 'layout');
     } catch {
         // Safe to ignore if revalidatePath is called in environments without active request context
