@@ -6,6 +6,7 @@ import { addDays, format, isAfter, parseISO, startOfDay, endOfDay } from "date-f
 import { createAdminClient } from "@/lib/supabase/admin"
 import { canManageSchedule, SCHEDULE_MANAGER_ROLES } from "@/lib/schedule-authorization"
 import { getIstDateTimeParts, getLocalDateKey, parseIstDateTimeToUtcIso } from "@/lib/utils"
+import { validateClassDurationHours } from "@/lib/class-duration"
 
 interface SchedulePayload {
     student_id: string;
@@ -153,6 +154,11 @@ export async function createClassSchedule(payload: SchedulePayload) {
     if (!payload.time_of_day) return { success: false, error: "Default time of day is required." }
     if (!payload.start_date || !payload.end_date) return { success: false, error: "Start and end dates are required." }
 
+    const durationCheck = validateClassDurationHours(payload.duration_hours);
+    if (!durationCheck.ok) {
+        return { success: false, error: durationCheck.error };
+    }
+
     try {
         const actor = await getScheduleActor(user.id);
         if (!actor || (!actor.isManager && actor.role !== 'teacher')) {
@@ -175,7 +181,7 @@ export async function createClassSchedule(payload: SchedulePayload) {
                 meeting_link: payload.meeting_link,
                 pattern_days: payload.pattern_days,
                 time_of_day: payload.time_of_day,
-                duration_hours: payload.duration_hours,
+                duration_hours: durationCheck.hours,
                 start_date: payload.start_date,
                 end_date: payload.end_date,
                 status: 'active',
@@ -290,7 +296,7 @@ export async function createClassSchedule(payload: SchedulePayload) {
                     title: payload.title,
                     meeting_link: payload.meeting_link,
                     scheduled_at: date,
-                    duration_hours: payload.duration_hours,
+                    duration_hours: durationCheck.hours,
                     schedule_id: schedule.id,
                     status: 'scheduled'
                 };
@@ -321,6 +327,15 @@ export async function updateClassSchedule(scheduleId: string, payload: Partial<S
 
     if (!user) return { success: false, error: "Unauthorized" }
 
+    let validatedDurationHours = payload.duration_hours;
+    if (payload.duration_hours !== undefined) {
+        const durationCheck = validateClassDurationHours(payload.duration_hours);
+        if (!durationCheck.ok) {
+            return { success: false, error: durationCheck.error };
+        }
+        validatedDurationHours = durationCheck.hours;
+    }
+
     try {
         const actor = await getScheduleActor(user.id);
         const adminClient = createAdminClient();
@@ -343,7 +358,7 @@ export async function updateClassSchedule(scheduleId: string, payload: Partial<S
                 meeting_link: payload.meeting_link,
                 pattern_days: payload.pattern_days,
                 time_of_day: payload.time_of_day,
-                duration_hours: payload.duration_hours,
+                duration_hours: validatedDurationHours,
                 end_date: payload.end_date, // Admin might extend it
                 day_timings: payload.day_timings || null,
                 updated_at: new Date().toISOString()
