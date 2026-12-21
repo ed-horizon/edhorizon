@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -26,6 +27,7 @@ export function PostClassLogModal({ classId, studentId, studentName, onSuccess, 
     const [performance, setPerformance] = useState<'Good' | 'Average' | 'Needs Improvement'>('Good')
     const [parentNote, setParentNote] = useState("")
     const [isSubmitting, setIsSubmitting] = useState(false)
+    const router = useRouter()
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -50,6 +52,7 @@ export function PostClassLogModal({ classId, studentId, studentName, onSuccess, 
             if (result.success) {
                 toast.success("Class session report submitted successfully!")
                 setIsOpen(false)
+                router.refresh()
                 if (onSuccess) onSuccess()
             } else if (result.isSkewError) {
                 toast.error(result.error || "A recent update was deployed. Please refresh your page to submit.", {

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts, formatDateTimeInZone, getIstDateTimeParts } from "@/lib/utils";
 import { parseReceiptDateYearMonth } from "@/lib/payment-date";
+import { isInEscalatedMissedAttendanceWindow, isUnfinalizedLiveClassStatus } from "@/lib/attendance-alerts";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { 
@@ -24,6 +25,7 @@ import { getPendingPayments, processPaymentApproval, recordManualPayment, getLas
 import { getLeads, updateLead } from "@/app/(dashboard)/sales/actions";
 import { CreateLiveClassDialog } from "@/components/features/teacher/CreateLiveClassDialog";
 import { ManageSchedulesDialog } from "@/components/features/teacher/ManageSchedulesDialog";
+import { PostClassLogModal } from "@/components/features/teacher/PostClassLogModal";
 import { SessionLogsHistory } from "@/components/features/hr/SessionLogsHistory";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
@@ -527,16 +529,16 @@ export default function OperationsDashboardClient({
     };
 
     // Quality Alerts Calculations
-    const classesNotMarked = classes.filter(c => 
-        (c.status === 'scheduled' || c.status === 'ongoing') && 
-        (new Date().getTime() - new Date(c.scheduled_at).getTime() >= 24 * 60 * 60 * 1000)
+    const nowTime = new Date().getTime();
+    const classesNotMarked = classes.filter(c =>
+        isUnfinalizedLiveClassStatus(c.status) &&
+        isInEscalatedMissedAttendanceWindow(c.scheduled_at, nowTime)
     );
     const pendingComplaintsCount = complaints.filter(c => c.status === 'pending').length;
     const unpaidLeadsCount = leads.filter(l => ['converted', 'closed_won'].includes(l.status) && l.value > 4000).length; // Simulated payment pending
 
-    const nowTime = new Date().getTime();
     const lateTutorAlerts = classes.filter(c => {
-        if (c.status !== 'scheduled' && c.status !== 'ongoing') return false;
+        if (!isUnfinalizedLiveClassStatus(c.status)) return false;
         const startTime = new Date(c.scheduled_at).getTime();
         const elapsed = nowTime - startTime;
         return elapsed > 5 * 60 * 1000 && elapsed < 24 * 60 * 60 * 1000 && !c.tutor_joined_at;
@@ -682,7 +684,7 @@ export default function OperationsDashboardClient({
                         {/* Left Column */}
                         <div className="space-y-6">
                             {/* OPERATIONS CONTROL & QUALITY DESK */}
-                            {(lateTutorAlerts.length > 0 || feeReminderAlerts.length > 0) && (
+                            {(lateTutorAlerts.length > 0 || classesNotMarked.length > 0 || feeReminderAlerts.length > 0) && (
                                 <Card className="rounded-[2.5rem] border-2 border-rose-500/20 dark:border-rose-950/40 shadow-xl overflow-hidden bg-card relative">
                                     <div className="absolute right-6 top-6 animate-ping h-2.5 w-2.5 rounded-full bg-rose-500" />
                                     <CardHeader className="bg-rose-50/50 dark:bg-rose-950/10 border-b border-border/10 p-6">
@@ -717,6 +719,40 @@ export default function OperationsDashboardClient({
                                                                     <span>Join Meeting</span>
                                                                 </Button>
                                                             </a>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* 2. FORGOT ATTENDANCE ALERTS (24h+) */}
+                                        {classesNotMarked.length > 0 && (
+                                            <div className="space-y-2.5">
+                                                <span className="block text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                                                    ⏰ Forgot Attendance Alert — 24h+ Expired ({classesNotMarked.length})
+                                                </span>
+                                                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                                                    {classesNotMarked.map(c => (
+                                                        <div key={c.id} className="p-3 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/30 rounded-xl text-xs flex justify-between items-center gap-4">
+                                                            <div>
+                                                                <p className="font-bold text-rose-950 dark:text-rose-200">
+                                                                    {c.teacher?.full_name || 'N/A'} — {c.student?.full_name || 'Student'}
+                                                                </p>
+                                                                <p className="text-[10px] text-rose-700/80 dark:text-rose-400 mt-0.5">
+                                                                    {c.title} • Scheduled: {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')} ({c.status})
+                                                                </p>
+                                                            </div>
+                                                            <PostClassLogModal
+                                                                classId={c.id}
+                                                                studentId={c.student_id || c.student?.id || ""}
+                                                                studentName={c.student?.full_name || 'Student'}
+                                                                onSuccess={() => loadData()}
+                                                                trigger={
+                                                                    <Button size="sm" className="h-7 text-[9px] font-bold uppercase tracking-wider bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shrink-0">
+                                                                        Log Session
+                                                                    </Button>
+                                                                }
+                                                            />
                                                         </div>
                                                     ))}
                                                 </div>

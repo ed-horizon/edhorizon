@@ -20,6 +20,7 @@ import {
 import { ManageHolidaysDialog } from "@/components/features/holidays/ManageHolidaysDialog"
 import { formatTime12Hour, ensureAbsoluteUrl, formatClassTitle, getEpochMs, getIstDateTimeParts, getLocalDateKey, formatDateTimeInZone } from "@/lib/utils"
 import { formatBatchStatusLabel } from "@/lib/batch-status"
+import { formatRemainingAttendanceWindow, isInTeacherMissedAttendanceWindow, isUnfinalizedLiveClassStatus } from "@/lib/attendance-alerts"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -115,6 +116,7 @@ export function TeacherDashboardClient({
     const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null)
     const [isCancellingId, setIsCancellingId] = useState<string | null>(null)
     const [dismissedCancelledIds, setDismissedCancelledIds] = useState<string[]>([])
+    const [loggedClassIds, setLoggedClassIds] = useState<string[]>([])
     const [currentTime, setCurrentTime] = useState(new Date())
     const [loggingInClassId, setLoggingInClassId] = useState<string | null>(null)
 
@@ -298,6 +300,32 @@ export function TeacherDashboardClient({
         new Date(c.scheduled_at) >= sevenDaysAgo
     )
 
+    const nowMs = currentTime.getTime()
+    const missingAttendanceMap = new Map<string, any>()
+    ;(missingAttendance || []).forEach((c) => missingAttendanceMap.set(c.id, c))
+    ;(liveClasses || []).forEach((c) => {
+        if (
+            isUnfinalizedLiveClassStatus(c.status) &&
+            !missingAttendanceMap.has(c.id) &&
+            isInTeacherMissedAttendanceWindow(c.scheduled_at, nowMs)
+        ) {
+            missingAttendanceMap.set(c.id, {
+                id: c.id,
+                title: c.title,
+                scheduled_at: c.scheduled_at,
+                student_id: c.student?.id || "",
+                status: c.status,
+                tutor_joined_at: c.tutor_joined_at,
+                student: c.student,
+            })
+        }
+    })
+    const activeMissingAttendance = Array.from(missingAttendanceMap.values()).filter(
+        (c) =>
+            !loggedClassIds.includes(c.id) &&
+            isInTeacherMissedAttendanceWindow(c.scheduled_at, nowMs)
+    )
+
     return (
         <div className="space-y-8 animate-in fade-in duration-700">
             {/* CANCELLED CLASSES ALERTS */}
@@ -361,23 +389,25 @@ export function TeacherDashboardClient({
             )}
 
             {/* MISSED ATTENDANCE ALERTS */}
-            {missingAttendance && missingAttendance.length > 0 && (
+            {activeMissingAttendance.length > 0 && (
                 <div className="bg-rose-50 dark:bg-rose-950/20 border-2 border-rose-500/35 rounded-[2rem] p-6 md:p-8 flex items-start gap-4 shadow-xl animate-in fade-in slide-in-from-top-4 duration-500">
                     <div className="p-3 bg-rose-500/10 text-rose-500 rounded-2xl shrink-0">
                         <AlertCircle className="animate-bounce" size={24} />
                     </div>
                     <div className="space-y-3 flex-1 text-left">
                         <div>
-                            <span className="text-[10px] font-black uppercase tracking-widest text-rose-600 dark:text-rose-400">Action Required</span>
+                            <span className="text-[10px] font-black uppercase tracking-widest text-rose-600 dark:text-rose-400">Action Required (24h Window)</span>
                             <h4 className="font-bold text-lg text-indigo-950 dark:text-rose-100 mt-1">
                                 Missed Attendance Logs
                             </h4>
                             <p className="text-xs text-muted-foreground mt-1 leading-normal italic">
-                                You missed logging student attendance for {missingAttendance.length} past scheduled session(s). Please log them now so parent reports and payroll calculations remain up to date.
+                                You have {activeMissingAttendance.length} unfinalized class(es) from the last 24 hours. Please mark attendance before the 24-hour window closes and escalates to HR/Admin.
                             </p>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-rose-500/10">
-                            {missingAttendance.map((c) => (
+                            {activeMissingAttendance.map((c) => {
+                                const remainingLabel = formatRemainingAttendanceWindow(c.scheduled_at, nowMs);
+                                return (
                                 <div key={c.id} className="p-4 bg-white dark:bg-card border border-rose-500/15 rounded-2xl flex items-center justify-between gap-4">
                                     <div>
                                         {(() => {
@@ -390,31 +420,47 @@ export function TeacherDashboardClient({
                                                             Comp
                                                         </Badge>
                                                     )}
+                                                    <Badge variant="outline" className={`text-[8px] font-black uppercase tracking-widest px-1.5 py-0.2 rounded-full ${
+                                                        c.status === 'ongoing' || c.tutor_joined_at
+                                                            ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
+                                                            : 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                                                    }`}>
+                                                        {c.status === 'ongoing' || c.tutor_joined_at ? 'Ongoing • Checked In' : 'Scheduled'}
+                                                    </Badge>
                                                 </div>
                                             );
                                         })()}
                                         <p className="text-[10px] text-muted-foreground mt-0.5 font-semibold">
                                             Student: {c.student?.full_name || 'N/A'}
                                         </p>
-                                        <p className="text-[9px] text-muted-foreground/60 mt-1">
-                                            {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')}
-                                        </p>
+                                        <div className="flex items-center gap-2 flex-wrap mt-1">
+                                            <p className="text-[9px] text-muted-foreground/60">
+                                                {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')}
+                                            </p>
+                                            {remainingLabel && (
+                                                <span className="text-[9px] font-bold text-rose-600 dark:text-rose-400">
+                                                    • {remainingLabel}
+                                                </span>
+                                            )}
+                                        </div>
                                     </div>
                                     <PostClassLogModal
                                         classId={c.id}
-                                        studentId={c.student_id}
+                                        studentId={c.student_id || c.student?.id || ""}
                                         studentName={c.student?.full_name || "Student"}
                                         onSuccess={() => {
+                                            setLoggedClassIds(prev => prev.includes(c.id) ? prev : [...prev, c.id])
                                             window.location.reload()
                                         }}
                                         trigger={
-                                            <Button size="sm" className="h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black uppercase tracking-widest text-[9px] gap-1 shadow-md shadow-rose-600/10">
+                                            <Button size="sm" className="h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black uppercase tracking-widest text-[9px] gap-1 shadow-md shadow-rose-600/10 shrink-0">
                                                 Log Class
                                             </Button>
                                         }
                                     />
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 </div>
@@ -745,6 +791,7 @@ export function TeacherDashboardClient({
                                                                     studentId={c.student?.id || ""}
                                                                     studentName={c.student?.full_name || ""}
                                                                     onSuccess={() => {
+                                                                        setLoggedClassIds(prev => prev.includes(c.id) ? prev : [...prev, c.id])
                                                                         window.location.reload()
                                                                     }}
                                                                     trigger={

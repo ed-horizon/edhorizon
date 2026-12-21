@@ -19,6 +19,11 @@ import {
 import { executeFinalizeClassSession } from "@/lib/attendance-finalize";
 import { fetchBatchOnlyStudentIds } from "@/lib/teacher-batch-filter";
 import { validateClassDurationHours } from "@/lib/class-duration";
+import {
+    ATTENDANCE_LOCK_WINDOW_MS,
+    ATTENDANCE_UNLOCK_DELAY_MS,
+    isInTeacherMissedAttendanceWindow,
+} from "@/lib/attendance-alerts";
 
 const MAX_R2_FILE_SIZE = 20 * 1024 * 1024;
 const ALLOWED_R2_MIME_TYPES = new Set([
@@ -1974,13 +1979,14 @@ export async function submitHomework(homeworkId: string, submissionUrl: string, 
 }
 
 export async function getTeacherMissingAttendanceClasses() {
+    noStore();
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return [];
 
-    const now = new Date();
-    const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-    const nowStr = now.toISOString();
+    const nowMs = Date.now();
+    const oneDayAgo = new Date(nowMs - ATTENDANCE_LOCK_WINDOW_MS).toISOString();
+    const unlockCutoff = new Date(nowMs - ATTENDANCE_UNLOCK_DELAY_MS).toISOString();
 
     const { data, error } = await supabase
         .from('live_classes')
@@ -1988,12 +1994,14 @@ export async function getTeacherMissingAttendanceClasses() {
             id,
             title,
             scheduled_at,
-            student_id
+            student_id,
+            status,
+            tutor_joined_at
         `)
         .eq('teacher_id', user.id)
-        .eq('status', 'scheduled')
-        .lt('scheduled_at', nowStr)
-        .gte('scheduled_at', oneDayAgo)
+        .in('status', ['scheduled', 'ongoing'])
+        .lte('scheduled_at', unlockCutoff)
+        .gt('scheduled_at', oneDayAgo)
         .order('scheduled_at', { ascending: false });
 
     if (error) {
@@ -2001,8 +2009,13 @@ export async function getTeacherMissingAttendanceClasses() {
         return [];
     }
 
+    const activeMissing = (data || []).filter(c =>
+        isInTeacherMissedAttendanceWindow(c.scheduled_at, nowMs)
+    );
+    if (activeMissing.length === 0) return [];
+
     // Fetch student profile names
-    const studentIds = data.map(c => c.student_id).filter(Boolean);
+    const studentIds = activeMissing.map(c => c.student_id).filter(Boolean);
     if (studentIds.length > 0) {
         const { data: students } = await supabase
             .from('profiles')
@@ -2014,7 +2027,7 @@ export async function getTeacherMissingAttendanceClasses() {
             .in('id', studentIds);
         
         const studentMap = Object.fromEntries(students?.map(s => [s.id, s]) || []);
-        return data.map(c => ({
+        return activeMissing.map(c => ({
             ...c,
             student: studentMap[c.student_id] || null
         })).filter(c => {
@@ -2025,7 +2038,7 @@ export async function getTeacherMissingAttendanceClasses() {
         });
     }
 
-    return data;
+    return activeMissing;
 }
 
 export async function adminEditAttendance(classId: string, studentId: string, status: 'present' | 'absent' | 'late') {
