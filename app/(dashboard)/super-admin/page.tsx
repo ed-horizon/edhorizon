@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { getCachedProfile } from "@/lib/auth-cache";
 import { getIstDateTimeParts } from "@/lib/utils";
 import { getSuperAdminAnalytics } from "./actions";
@@ -9,11 +10,12 @@ import {
     getStudentsWithClasses,
     getAllTeachers,
 } from "@/app/(dashboard)/attendance/actions";
+import DashboardLoading from "../loading";
 import SuperAdminDashboardClient from "./SuperAdminDashboardClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function SuperAdminDashboard() {
+async function SuperAdminDashboardLoader() {
     const { year, month } = getIstDateTimeParts();
     const selectedMonth = `${year}-${String(month).padStart(2, "0")}`;
 
@@ -55,5 +57,13 @@ export default async function SuperAdminDashboard() {
                 userName,
             }}
         />
+    );
+}
+
+export default function SuperAdminDashboard() {
+    return (
+        <Suspense fallback={<DashboardLoading />}>
+            <SuperAdminDashboardLoader />
+        </Suspense>
     );
 }

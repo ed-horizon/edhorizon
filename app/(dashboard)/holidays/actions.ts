@@ -2,7 +2,8 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { revalidatePath, unstable_noStore as noStore } from "next/cache"
+import { revalidatePath, revalidateTag, unstable_noStore as noStore } from "next/cache"
+import { CACHE_TAGS, getCachedAcademyHolidays } from "@/lib/reference-cache"
 
 const HOLIDAY_MANAGER_ROLES = new Set(['admin', 'super_admin', 'hr', 'operations']);
 
@@ -37,28 +38,9 @@ export { getIstDayUtcBounds }
  * Fetch all academy holidays, optionally filtered by month/year.
  */
 export async function getAcademyHolidays(year?: number, month?: number): Promise<AcademyHoliday[]> {
-    noStore();
     try {
-        const adminClient = createAdminClient();
-        let query = adminClient
-            .from('academy_holidays')
-            .select('*')
-            .order('holiday_date', { ascending: true });
-
-        if (year && month) {
-            const startMonth = `${year}-${String(month).padStart(2, '0')}-01`;
-            // Calculate end of month date
-            const lastDay = new Date(year, month, 0).getDate();
-            const endMonth = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-            query = query.gte('holiday_date', startMonth).lte('holiday_date', endMonth);
-        }
-
-        const { data, error } = await query;
-        if (error) {
-            console.error("Error fetching academy holidays:", error.message);
-            return [];
-        }
-        return (data || []) as AcademyHoliday[];
+        const data = await getCachedAcademyHolidays(year, month);
+        return data as AcademyHoliday[];
     } catch (err: unknown) {
         console.error("Unexpected error in getAcademyHolidays:", err);
         return [];
@@ -258,6 +240,7 @@ export async function declareAcademyHoliday(payload: {
             }
         }
 
+        revalidateTag(CACHE_TAGS.HOLIDAYS, 'max');
         revalidatePath('/(dashboard)', 'layout');
         revalidatePath('/class-logs');
         revalidatePath('/admin/schedules');
@@ -359,6 +342,7 @@ export async function deleteAcademyHoliday(
             return { success: false, error: deleteError.message };
         }
 
+        revalidateTag(CACHE_TAGS.HOLIDAYS, 'max');
         revalidatePath('/(dashboard)', 'layout');
         revalidatePath('/class-logs');
         revalidatePath('/admin/schedules');
