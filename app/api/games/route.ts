@@ -2,11 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { getGamesViewer } from "@/lib/games/access";
 import {
     createOrUpdateGame,
+    getGameById,
     isUsingLocalDemoStore,
     listAllGames,
     listAssignments,
     listSessions,
 } from "@/lib/games/store";
+import {
+    filterGamesForViewer,
+    isDefaultTemplateGame,
+    isDefaultTemplateId,
+    partitionLibraryGames,
+} from "@/lib/games/templates";
 import type { GameConfig, GameType } from "@/lib/games/types";
 
 const VALID_TYPES: GameType[] = [
@@ -32,13 +39,9 @@ export async function GET() {
         isUsingLocalDemoStore(),
     ]);
 
+    const visibleGames = filterGamesForViewer(allGames, assignments, viewer);
+
     if (viewer.isStudent) {
-        const assignedIds = new Set(
-            assignments
-                .filter((a) => a.student_id === viewer.id && a.is_enabled)
-                .map((a) => a.game_id)
-        );
-        const visibleGames = allGames.filter((g) => assignedIds.has(g.id));
         return NextResponse.json({
             games: visibleGames,
             assignments: assignments.filter((a) => a.student_id === viewer.id),
@@ -47,8 +50,12 @@ export async function GET() {
         });
     }
 
+    const { defaultTemplates, myCreatedGames } = partitionLibraryGames(visibleGames, viewer);
+
     return NextResponse.json({
-        games: allGames,
+        games: visibleGames,
+        defaultTemplates,
+        myCreatedGames,
         assignments,
         sessions,
         demoMode,
@@ -72,15 +79,37 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Title is required" }, { status: 400 });
         }
 
+        let targetId: string | undefined =
+            typeof body.id === "string" && body.id.trim() ? body.id.trim() : undefined;
+
+        if (targetId) {
+            if (isDefaultTemplateId(targetId)) {
+                // Default templates are immutable: always save customized versions as a new custom game
+                targetId = undefined;
+            } else {
+                const existing = await getGameById(targetId);
+                if (existing) {
+                    if (isDefaultTemplateGame(existing)) {
+                        targetId = undefined;
+                    } else if (!viewer.isAdmin && existing.created_by !== viewer.id) {
+                        return NextResponse.json(
+                            { error: "You can only edit your own created games" },
+                            { status: 403 }
+                        );
+                    }
+                }
+            }
+        }
+
         const saved = await createOrUpdateGame({
-            id: typeof body.id === "string" ? body.id : undefined,
+            id: targetId,
             game_type: gameType,
             title,
             description: String(body.description ?? "").trim(),
             subject: String(body.subject ?? "General").trim() || "General",
             grade_level: String(body.grade_level ?? "Grade 1-2").trim() || "Grade 1-2",
             config: (body.config ?? {}) as GameConfig,
-            is_shared_template: Boolean(body.is_shared_template),
+            is_shared_template: false,
             created_by: viewer.id,
             created_by_name: viewer.fullName,
         });
