@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getGamesViewer } from "@/lib/games/access";
 import { deleteGameById, getGameById, listAssignments } from "@/lib/games/store";
+import { isDefaultTemplateGame, isDefaultTemplateId } from "@/lib/games/templates";
 
 export async function GET(
     _req: NextRequest,
@@ -40,11 +41,24 @@ export async function DELETE(
     }
 
     const { id } = await context.params;
+    if (isDefaultTemplateId(id)) {
+        return NextResponse.json(
+            { error: "Default game templates cannot be deleted" },
+            { status: 403 }
+        );
+    }
+
     const game = await getGameById(id);
     if (!game) {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
-    if (!viewer.isAdmin && game.created_by && game.created_by !== viewer.id) {
+    if (isDefaultTemplateGame(game)) {
+        return NextResponse.json(
+            { error: "Default game templates cannot be deleted" },
+            { status: 403 }
+        );
+    }
+    if (!viewer.isAdmin && game.created_by !== viewer.id) {
         return NextResponse.json({ error: "You can only delete your own games" }, { status: 403 });
     }
 

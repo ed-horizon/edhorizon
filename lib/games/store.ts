@@ -5,6 +5,11 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { DEMO_STARTER_GAMES } from "./presets";
+import {
+    isDefaultTemplateGame,
+    isDefaultTemplateId,
+    mergeWithDefaultTemplates,
+} from "./templates";
 import type {
     GameAssignment,
     GameConfig,
@@ -44,7 +49,10 @@ function readLocalStore(): LocalDemoStore {
             const raw = fs.readFileSync(STORE_FILE, "utf8");
             const parsed = JSON.parse(raw) as Partial<LocalDemoStore>;
             return {
-                games: Array.isArray(parsed.games) && parsed.games.length > 0 ? parsed.games : [...DEMO_STARTER_GAMES],
+                games: mergeWithDefaultTemplates(
+                    Array.isArray(parsed.games) ? parsed.games : [],
+                    DEMO_STARTER_GAMES
+                ),
                 access: Array.isArray(parsed.access) ? parsed.access : [],
                 assignments: Array.isArray(parsed.assignments) ? parsed.assignments : [],
                 sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
@@ -86,21 +94,22 @@ export async function listAllGames(): Promise<LearningGame[]> {
             .select("*")
             .order("updated_at", { ascending: false });
         const rows = (data ?? []) as LearningGame[];
-        if (rows.length === 0) {
-            return [...DEMO_STARTER_GAMES];
-        }
-        return rows;
+        return mergeWithDefaultTemplates(rows, DEMO_STARTER_GAMES);
     }
     const store = readLocalStore();
-    return [...store.games].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    return mergeWithDefaultTemplates(store.games, DEMO_STARTER_GAMES);
 }
 
 export async function getGameById(id: string): Promise<LearningGame | null> {
+    if (isDefaultTemplateId(id)) {
+        const template = DEMO_STARTER_GAMES.find((g) => g.id === id);
+        return template ? { ...template } : null;
+    }
     if (await hasSupabaseGameTables()) {
         const admin = createAdminClient();
         const { data } = await admin.from("learning_games").select("*").eq("id", id).maybeSingle();
         if (data) return data as LearningGame;
-        return DEMO_STARTER_GAMES.find((g) => g.id === id) ?? null;
+        return null;
     }
     const store = readLocalStore();
     return store.games.find((g) => g.id === id) ?? null;
@@ -120,9 +129,11 @@ export async function createOrUpdateGame(input: {
 }): Promise<LearningGame> {
     const now = new Date().toISOString();
 
+    const isUpdatingCustomGame = Boolean(input.id && !isDefaultTemplateId(input.id));
+
     if (await hasSupabaseGameTables()) {
         const admin = createAdminClient();
-        if (input.id && !input.id.startsWith("demo-")) {
+        if (isUpdatingCustomGame && input.id) {
             const { data, error } = await admin
                 .from("learning_games")
                 .update({
@@ -162,7 +173,9 @@ export async function createOrUpdateGame(input: {
     }
 
     const store = readLocalStore();
-    const existingIdx = input.id ? store.games.findIndex((g) => g.id === input.id) : -1;
+    const existingIdx = isUpdatingCustomGame && input.id
+        ? store.games.findIndex((g) => g.id === input.id && !isDefaultTemplateGame(g))
+        : -1;
     if (existingIdx >= 0) {
         const updated: LearningGame = {
             ...store.games[existingIdx],
@@ -172,7 +185,7 @@ export async function createOrUpdateGame(input: {
             subject: input.subject,
             grade_level: input.grade_level,
             config: input.config,
-            is_shared_template: input.is_shared_template ?? store.games[existingIdx].is_shared_template,
+            is_shared_template: input.is_shared_template ?? false,
             updated_at: now,
         };
         store.games[existingIdx] = updated;
@@ -200,13 +213,24 @@ export async function createOrUpdateGame(input: {
 }
 
 export async function deleteGameById(id: string): Promise<void> {
+    if (isDefaultTemplateId(id)) {
+        throw new Error("Default game templates cannot be deleted");
+    }
     if (await hasSupabaseGameTables()) {
         const admin = createAdminClient();
+        const { data: existing } = await admin
+            .from("learning_games")
+            .select("id, created_by, is_shared_template")
+            .eq("id", id)
+            .maybeSingle();
+        if (existing && isDefaultTemplateGame(existing)) {
+            throw new Error("Default game templates cannot be deleted");
+        }
         await admin.from("learning_games").delete().eq("id", id);
         return;
     }
     const store = readLocalStore();
-    store.games = store.games.filter((g) => g.id !== id);
+    store.games = store.games.filter((g) => g.id !== id || isDefaultTemplateGame(g));
     store.assignments = store.assignments.filter((a) => a.game_id !== id);
     writeLocalStore(store);
 }
