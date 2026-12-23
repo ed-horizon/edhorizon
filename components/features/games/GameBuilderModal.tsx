@@ -20,6 +20,7 @@ import {
     type WordTrainConfig,
 } from "@/lib/games/types";
 import { STARTER_CONFIGS } from "@/lib/games/presets";
+import { isDefaultTemplateGame } from "@/lib/games/templates";
 
 interface GameBuilderModalProps {
     initialGame?: LearningGame | null;
@@ -38,7 +39,7 @@ export function GameBuilderModal({
     onClose,
     onSaved,
 }: GameBuilderModalProps) {
-    const isEditingExisting = Boolean(initialGame && !initialGame.id.startsWith("demo-"));
+    const isEditingExisting = Boolean(initialGame && !isDefaultTemplateGame(initialGame));
     const [gameType, setGameType] = useState<GameType>(initialGame?.game_type ?? defaultType);
     const [title, setTitle] = useState(
         initialGame
@@ -51,7 +52,7 @@ export function GameBuilderModal({
     const [subject, setSubject] = useState(initialGame?.subject ?? "English");
     const [gradeLevel, setGradeLevel] = useState(initialGame?.grade_level ?? "Grade 1-2");
     const [isSharedTemplate, setIsSharedTemplate] = useState(
-        initialGame?.is_shared_template ?? true
+        isEditingExisting ? Boolean(initialGame?.is_shared_template) : false
     );
     const [config, setConfig] = useState<GameConfig>(() =>
         cloneConfig(initialGame?.config ?? STARTER_CONFIGS[defaultType])

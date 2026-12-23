@@ -6,6 +6,7 @@ import {
     listAssignments,
     listSessions,
 } from "@/lib/games/store";
+import { filterGamesForViewer } from "@/lib/games/templates";
 import { GamesHubClient } from "@/components/features/games/GamesHubClient";
 
 export const dynamic = "force-dynamic";
@@ -27,13 +28,7 @@ export default async function GamesHomePage() {
         isUsingLocalDemoStore(),
     ]);
 
-    const visibleGames = viewer.isStudent
-        ? allGames.filter((g) =>
-              assignments.some(
-                  (a) => a.game_id === g.id && a.student_id === viewer.id && a.is_enabled
-              )
-          )
-        : allGames;
+    const visibleGames = filterGamesForViewer(allGames, assignments, viewer);
 
     return (
         <GamesHubClient
