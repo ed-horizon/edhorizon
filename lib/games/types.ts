@@ -5,7 +5,8 @@ export type GameType =
     | "memory_match"
     | "frog_hopper"
     | "math_balance"
-    | "match_following";
+    | "match_following"
+    | "abacus_master";
 
 export interface BalloonPopRound {
     id: string;
@@ -110,6 +111,21 @@ export interface MatchFollowingConfig {
     pairs: MatchFollowingPair[];
 }
 
+export type AbacusMode = "read" | "build" | "calculate" | "flash";
+export type AbacusLevel = "direct" | "five" | "ten" | "mixed";
+
+export interface AbacusConfig {
+    modes: AbacusMode[];
+    level: AbacusLevel;
+    digits: 1 | 2 | 3;
+    questionsPerMode: number;
+    termsPerSum: number;
+    allowSubtraction: boolean;
+    flashSpeedMs: number;
+    /** Beginner help: show each rod's digit under the abacus. */
+    showRodValues: boolean;
+}
+
 export type GameConfig =
     | BalloonPopConfig
     | MonsterSortConfig
@@ -117,7 +133,8 @@ export type GameConfig =
     | MemoryMatchConfig
     | FrogHopperConfig
     | MathBalanceConfig
-    | MatchFollowingConfig;
+    | MatchFollowingConfig
+    | AbacusConfig;
 
 export interface LearningGame {
     id: string;
@@ -261,6 +278,17 @@ export const GAME_TYPE_META: Record<GameType, GameTypeMeta> = {
         gradient: "from-fuchsia-400 via-rose-400 to-amber-400",
         badgeBg: "bg-rose-100 text-rose-900 border-rose-200",
         accentColor: "#ec4899",
+    },
+    abacus_master: {
+        type: "abacus_master",
+        name: "Abacus Master",
+        shortName: "Abacus",
+        tagline: "Slide the beads, solve the sum, then try it in your head!",
+        bestFor: "Bead reading, 5-friends, 10-friends & mental flash sums",
+        emoji: "🧮",
+        gradient: "from-amber-300 via-orange-400 to-red-400",
+        badgeBg: "bg-orange-100 text-orange-900 border-orange-200",
+        accentColor: "#ea580c",
     },
 };
 

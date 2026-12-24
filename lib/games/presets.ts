@@ -1,4 +1,5 @@
 import type {
+    AbacusConfig,
     BalloonPopConfig,
     FrogHopperConfig,
     GameType,
@@ -223,6 +224,17 @@ export const STARTER_CONFIGS: Record<GameType, LearningGame["config"]> = {
             { id: "mf-5", left: "100 cm", leftEmoji: "📏", right: "1 Meter", rightEmoji: "🌟" },
         ],
     } satisfies MatchFollowingConfig,
+
+    abacus_master: {
+        modes: ["read", "build", "calculate", "flash"],
+        level: "direct",
+        digits: 1,
+        questionsPerMode: 3,
+        termsPerSum: 3,
+        allowSubtraction: true,
+        flashSpeedMs: 1500,
+        showRodValues: false,
+    } satisfies AbacusConfig,
 };
 
 export const DEMO_STARTER_GAMES: LearningGame[] = [
@@ -323,5 +335,19 @@ export const DEMO_STARTER_GAMES: LearningGame[] = [
         is_shared_template: true,
         created_at: "2026-12-20T10:05:00.000Z",
         updated_at: "2026-12-20T10:05:00.000Z",
+    },
+    {
+        id: "demo-abacus-master-1",
+        game_type: "abacus_master",
+        title: "Abacus Master",
+        description: "Read beads, build numbers, solve sums and try flash mental maths. New sums every time!",
+        subject: "Abacus",
+        grade_level: "Beginner",
+        created_by: null,
+        created_by_name: "EdHorizon Library",
+        config: STARTER_CONFIGS.abacus_master,
+        is_shared_template: true,
+        created_at: "2026-12-24T10:00:00.000Z",
+        updated_at: "2026-12-24T10:00:00.000Z",
     },
 ];
