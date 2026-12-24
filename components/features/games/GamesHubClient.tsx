@@ -66,6 +66,7 @@ const ART_CLASS: Record<GameType, string> = {
     frog_hopper: "game-art-frog_hopper",
     math_balance: "game-art-math_balance",
     match_following: "game-art-match_following",
+    abacus_master: "game-art-abacus_master",
 };
 
 export function GamesHubClient({

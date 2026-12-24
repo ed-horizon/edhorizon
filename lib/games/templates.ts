@@ -8,6 +8,7 @@ export const DEFAULT_TEMPLATE_IDS = new Set<string>([
     "demo-frog-hopper-1",
     "demo-math-balance-1",
     "demo-match-following-1",
+    "demo-abacus-master-1",
 ]);
 
 /**
