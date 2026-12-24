@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, MonitorPlay, RotateCcw, Volume2, VolumeX, Sparkles } from "lucide-react";
 import {
     GAME_TYPE_META,
+    type AbacusConfig,
     type BalloonPopConfig,
     type FrogHopperConfig,
     type LearningGame,
@@ -22,6 +23,7 @@ import { MemoryMatchGame } from "./engines/MemoryMatchGame";
 import { FrogHopperGame } from "./engines/FrogHopperGame";
 import { MathBalanceGame } from "./engines/MathBalanceGame";
 import { MatchFollowingGame } from "./engines/MatchFollowingGame";
+import { AbacusGame } from "./engines/AbacusGame";
 import { GameCelebration } from "./GameCelebration";
 
 interface GamePlayerStageProps {
@@ -215,6 +217,13 @@ export function GamePlayerStage({
                 {game.game_type === "match_following" && (
                     <MatchFollowingGame
                         config={game.config as MatchFollowingConfig}
+                        liveMode={liveMode}
+                        onComplete={handleComplete}
+                    />
+                )}
+                {game.game_type === "abacus_master" && (
+                    <AbacusGame
+                        config={game.config as AbacusConfig}
                         liveMode={liveMode}
                         onComplete={handleComplete}
                     />

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
     GAME_TYPE_META,
     GAME_TYPES_LIST,
+    type AbacusConfig,
     type BalloonPopConfig,
     type FrogHopperConfig,
     type GameConfig,
@@ -19,6 +20,7 @@ import {
     type MonsterSortConfig,
     type WordTrainConfig,
 } from "@/lib/games/types";
+import { normalizeAbacusConfig } from "@/lib/games/abacus";
 import { STARTER_CONFIGS } from "@/lib/games/presets";
 import { isDefaultTemplateGame } from "@/lib/games/templates";
 
@@ -62,6 +64,7 @@ export function GameBuilderModal({
     const handleChangeType = (nextType: GameType) => {
         setGameType(nextType);
         setConfig(cloneConfig(STARTER_CONFIGS[nextType]));
+        if (nextType === "abacus_master" && subject === "English") setSubject("Abacus");
     };
 
     const handleLoadStarter = () => {
@@ -134,7 +137,7 @@ export function GameBuilderModal({
                             <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2.5">
                                 1. Choose Game Template
                             </label>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
                                 {GAME_TYPES_LIST.map((item) => {
                                     const active = gameType === item.type;
                                     return (
@@ -265,6 +268,12 @@ export function GameBuilderModal({
                         {gameType === "match_following" && (
                             <MatchFollowingEditor
                                 config={config as MatchFollowingConfig}
+                                onChange={setConfig}
+                            />
+                        )}
+                        {gameType === "abacus_master" && (
+                            <AbacusEditor
+                                config={config as AbacusConfig}
                                 onChange={setConfig}
                             />
                         )}
@@ -1286,6 +1295,135 @@ function MatchFollowingEditor({
                     <Plus className="h-4 w-4" /> Add Matching Pair (up to 8)
                 </button>
             )}
+        </div>
+    );
+}
+
+function OptionRow<T extends string | number | boolean>({
+    label,
+    options,
+    isActive,
+    onPick,
+}: {
+    label: string;
+    options: { value: T; text: string }[];
+    isActive: (value: T) => boolean;
+    onPick: (value: T) => void;
+}) {
+    return (
+        <div className="space-y-1.5">
+            <span className="block text-xs font-bold text-slate-600">{label}</span>
+            <div className="flex flex-wrap gap-2">
+                {options.map((o) => (
+                    <button
+                        key={String(o.value)}
+                        type="button"
+                        aria-pressed={isActive(o.value)}
+                        onClick={() => onPick(o.value)}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold cursor-pointer ${
+                            isActive(o.value)
+                                ? "bg-zinc-900 text-white"
+                                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                    >
+                        {o.text}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+function AbacusEditor({
+    config: rawConfig,
+    onChange,
+}: {
+    config: AbacusConfig;
+    onChange: (next: AbacusConfig) => void;
+}) {
+    const config = normalizeAbacusConfig(rawConfig);
+    const set = (patch: Partial<AbacusConfig>) => onChange({ ...config, ...patch });
+
+    return (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+            <p className="text-xs font-semibold text-slate-500">
+                No questions to type. Pick the settings and new sums are made every time the game is played.
+            </p>
+            <OptionRow
+                label="Activities (choose one or more)"
+                options={[
+                    { value: "read", text: "Read beads" },
+                    { value: "build", text: "Build number" },
+                    { value: "calculate", text: "Calculate" },
+                    { value: "flash", text: "Flash sums" },
+                ]}
+                isActive={(m) => config.modes.includes(m)}
+                onPick={(m) => {
+                    const next = config.modes.includes(m)
+                        ? config.modes.filter((x) => x !== m)
+                        : [...config.modes, m];
+                    if (next.length > 0) set({ modes: next });
+                }}
+            />
+            <OptionRow
+                label="Sum level"
+                options={[
+                    { value: "direct", text: "Direct beads" },
+                    { value: "five", text: "5-friends" },
+                    { value: "ten", text: "10-friends" },
+                    { value: "mixed", text: "Mixed friends" },
+                ]}
+                isActive={(v) => config.level === v}
+                onPick={(level) => set({ level })}
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <OptionRow
+                    label="Digits in each number"
+                    options={([1, 2, 3] as const).map((n) => ({ value: n, text: String(n) }))}
+                    isActive={(v) => config.digits === v}
+                    onPick={(digits) => set({ digits })}
+                />
+                <OptionRow
+                    label="Numbers in each sum"
+                    options={[2, 3, 4, 5].map((n) => ({ value: n, text: String(n) }))}
+                    isActive={(v) => config.termsPerSum === v}
+                    onPick={(termsPerSum) => set({ termsPerSum })}
+                />
+                <OptionRow
+                    label="Questions per activity"
+                    options={[3, 5, 10].map((n) => ({ value: n, text: String(n) }))}
+                    isActive={(v) => config.questionsPerMode === v}
+                    onPick={(questionsPerMode) => set({ questionsPerMode })}
+                />
+                <OptionRow
+                    label="Flash speed"
+                    options={[
+                        { value: 2500, text: "Slow" },
+                        { value: 1500, text: "Medium" },
+                        { value: 800, text: "Fast" },
+                    ]}
+                    isActive={(v) => config.flashSpeedMs === v}
+                    onPick={(flashSpeedMs) => set({ flashSpeedMs })}
+                />
+                <OptionRow
+                    label="Sum type"
+                    options={[
+                        { value: false, text: "Add only" },
+                        { value: true, text: "Add & subtract" },
+                    ]}
+                    isActive={(v) => config.allowSubtraction === v}
+                    onPick={(allowSubtraction) => set({ allowSubtraction })}
+                />
+                <OptionRow
+                    label="Beginner help (show digits under rods)"
+                    options={[
+                        { value: false, text: "Off" },
+                        { value: true, text: "On" },
+                    ]}
+                    isActive={(v) => config.showRodValues === v}
+                    onPick={(showRodValues) => set({ showRodValues })}
+                />
+            </div>
         </div>
     );
 }

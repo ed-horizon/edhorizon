@@ -115,3 +115,12 @@
         radial-gradient(50% 52% at 85% 76%, rgba(182, 166, 242, 0.72) 0%, transparent 60%),
         linear-gradient(148deg, #f8d4e8 0%, #fde4ca 54%, #fff8fb 100%);
 }
+
+.game-art-abacus_master {
+    background:
+        radial-gradient(70% 66% at 26% 26%, rgba(250, 190, 96, 0.82) 0%, transparent 64%),
+        radial-gradient(70% 64% at 78% 32%, rgba(240, 126, 96, 0.78) 0%, transparent 64%),
+        radial-gradient(64% 62% at 50% 88%, rgba(255, 249, 238, 0.96) 0%, transparent 62%),
+        radial-gradient(50% 50% at 88% 80%, rgba(150, 206, 214, 0.7) 0%, transparent 60%),
+        linear-gradient(148deg, #fbe2b8 0%, #f8cdbb 54%, #fff9f0 100%);
+}

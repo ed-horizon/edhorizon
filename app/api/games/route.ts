@@ -24,6 +24,7 @@ const VALID_TYPES: GameType[] = [
     "frog_hopper",
     "math_balance",
     "match_following",
+    "abacus_master",
 ];
 
 export async function GET() {
