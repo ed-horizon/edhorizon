@@ -11,6 +11,7 @@ import {
     type FrogHopperConfig,
     type GameConfig,
     type GameType,
+    type GuitarStudioConfig,
     type LearningGame,
     type MatchFollowingConfig,
     type MathBalanceBlock,
@@ -18,8 +19,10 @@ import {
     type MemoryMatchConfig,
     type MonsterCategory,
     type MonsterSortConfig,
+    type PianoStudioConfig,
     type WordTrainConfig,
 } from "@/lib/games/types";
+import { GUITAR_CHORDS, GUITAR_STRINGS, midiToNoteName } from "@/lib/games/music-audio";
 import { normalizeAbacusConfig } from "@/lib/games/abacus";
 import { STARTER_CONFIGS } from "@/lib/games/presets";
 import { isDefaultTemplateGame } from "@/lib/games/templates";
@@ -27,6 +30,7 @@ import { isDefaultTemplateGame } from "@/lib/games/templates";
 interface GameBuilderModalProps {
     initialGame?: LearningGame | null;
     defaultType?: GameType;
+    forceCopy?: boolean;
     onClose: () => void;
     onSaved: (game: LearningGame, launchImmediately?: boolean) => void;
 }
@@ -38,10 +42,13 @@ function cloneConfig<T>(cfg: T): T {
 export function GameBuilderModal({
     initialGame,
     defaultType = "balloon_pop",
+    forceCopy = false,
     onClose,
     onSaved,
 }: GameBuilderModalProps) {
-    const isEditingExisting = Boolean(initialGame && !isDefaultTemplateGame(initialGame));
+    const isEditingExisting = Boolean(
+        initialGame && !forceCopy && !isDefaultTemplateGame(initialGame)
+    );
     const [gameType, setGameType] = useState<GameType>(initialGame?.game_type ?? defaultType);
     const [title, setTitle] = useState(
         initialGame
@@ -64,7 +71,16 @@ export function GameBuilderModal({
     const handleChangeType = (nextType: GameType) => {
         setGameType(nextType);
         setConfig(cloneConfig(STARTER_CONFIGS[nextType]));
-        if (nextType === "abacus_master" && subject === "English") setSubject("Abacus");
+        const isDefaultSubject =
+            subject === "English" ||
+            subject === "Abacus" ||
+            subject === "Music · Guitar" ||
+            subject === "Music · Piano";
+        if (isDefaultSubject) {
+            if (nextType === "abacus_master") setSubject("Abacus");
+            else if (nextType === "guitar_studio") setSubject("Music · Guitar");
+            else if (nextType === "piano_studio") setSubject("Music · Piano");
+        }
     };
 
     const handleLoadStarter = () => {
@@ -137,7 +153,7 @@ export function GameBuilderModal({
                             <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2.5">
                                 1. Choose Game Template
                             </label>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                                 {GAME_TYPES_LIST.map((item) => {
                                     const active = gameType === item.type;
                                     return (
@@ -274,6 +290,18 @@ export function GameBuilderModal({
                         {gameType === "abacus_master" && (
                             <AbacusEditor
                                 config={config as AbacusConfig}
+                                onChange={setConfig}
+                            />
+                        )}
+                        {gameType === "guitar_studio" && (
+                            <GuitarStudioEditor
+                                config={config as GuitarStudioConfig}
+                                onChange={setConfig}
+                            />
+                        )}
+                        {gameType === "piano_studio" && (
+                            <PianoStudioEditor
+                                config={config as PianoStudioConfig}
                                 onChange={setConfig}
                             />
                         )}
@@ -1423,6 +1451,266 @@ function AbacusEditor({
                     isActive={(v) => config.showRodValues === v}
                     onPick={(showRodValues) => set({ showRodValues })}
                 />
+            </div>
+        </div>
+    );
+}
+
+function GuitarStudioEditor({
+    config,
+    onChange,
+}: {
+    config: GuitarStudioConfig;
+    onChange: (next: GuitarStudioConfig) => void;
+}) {
+    const allChordNames = Object.keys(GUITAR_CHORDS);
+    const activeChords = config.chords ?? ["C", "G", "D", "Em", "Am"];
+    const sequence = config.sequence ?? [];
+
+    const toggleChord = (name: string) => {
+        const next = activeChords.includes(name)
+            ? activeChords.filter((c) => c !== name)
+            : [...activeChords, name];
+        onChange({ ...config, chords: next.length ? next : ["C"] });
+    };
+
+    const updateStep = (
+        idx: number,
+        patch: Partial<GuitarStudioConfig["sequence"][number]>
+    ) => {
+        onChange({
+            ...config,
+            sequence: sequence.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+        });
+    };
+
+    const addStep = () => {
+        onChange({
+            ...config,
+            sequence: [
+                ...sequence,
+                {
+                    id: `gs-${Date.now()}`,
+                    label: "High e (String 1 Open)",
+                    stringIndex: 0,
+                    fret: 0,
+                },
+            ],
+        });
+    };
+
+    return (
+        <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+                <span className="text-xs font-black uppercase tracking-wider text-amber-700">
+                    Chords to Show in Live Teach Bar
+                </span>
+                <div className="flex flex-wrap gap-2">
+                    {allChordNames.map((name) => {
+                        const on = activeChords.includes(name);
+                        return (
+                            <button
+                                key={name}
+                                type="button"
+                                onClick={() => toggleChord(name)}
+                                className={`rounded-full px-3.5 py-1 text-xs font-extrabold transition cursor-pointer ${
+                                    on
+                                        ? "bg-amber-600 text-white"
+                                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                }`}
+                            >
+                                {name}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+
+            <div className="space-y-2">
+                <span className="text-xs font-black uppercase tracking-wider text-slate-500">
+                    Follow-the-Glow Drill Steps
+                </span>
+                {sequence.map((step, idx) => (
+                    <div
+                        key={step.id}
+                        className="grid grid-cols-12 gap-2 items-center rounded-xl border border-slate-200 bg-white p-2.5"
+                    >
+                        <input
+                            type="text"
+                            value={step.label}
+                            onChange={(e) => updateStep(idx, { label: e.target.value })}
+                            placeholder="Step label"
+                            className="col-span-5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold"
+                        />
+                        <select
+                            value={step.stringIndex}
+                            onChange={(e) =>
+                                updateStep(idx, { stringIndex: Number(e.target.value) })
+                            }
+                            className="col-span-3 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold bg-slate-50"
+                        >
+                            {GUITAR_STRINGS.map((s) => (
+                                <option key={s.index} value={s.index}>
+                                    String {s.stringNumber} ({s.name})
+                                </option>
+                            ))}
+                        </select>
+                        <select
+                            value={step.fret}
+                            onChange={(e) => updateStep(idx, { fret: Number(e.target.value) })}
+                            className="col-span-3 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold bg-slate-50"
+                        >
+                            {[0, 1, 2, 3, 4, 5].map((f) => (
+                                <option key={f} value={f}>
+                                    {f === 0 ? "Open (0)" : `Fret ${f}`}
+                                </option>
+                            ))}
+                        </select>
+                        <button
+                            type="button"
+                            onClick={() =>
+                                onChange({
+                                    ...config,
+                                    sequence: sequence.filter((_, i) => i !== idx),
+                                })
+                            }
+                            className="col-span-1 flex justify-center text-rose-500 cursor-pointer"
+                        >
+                            <Trash2 className="h-4 w-4" />
+                        </button>
+                    </div>
+                ))}
+                <button
+                    type="button"
+                    onClick={addStep}
+                    className="inline-flex items-center gap-1.5 rounded-xl border-2 border-dashed border-amber-300 px-4 py-2 text-xs font-extrabold text-amber-800 hover:bg-amber-50 cursor-pointer"
+                >
+                    <Plus className="h-4 w-4" /> Add Guitar Note Step
+                </button>
+            </div>
+        </div>
+    );
+}
+
+const PIANO_NOTE_OPTIONS = Array.from({ length: 25 }, (_, i) => 60 + i);
+
+function PianoStudioEditor({
+    config,
+    onChange,
+}: {
+    config: PianoStudioConfig;
+    onChange: (next: PianoStudioConfig) => void;
+}) {
+    const sequence = config.sequence ?? [];
+
+    const updateStep = (
+        idx: number,
+        patch: Partial<PianoStudioConfig["sequence"][number]>
+    ) => {
+        onChange({
+            ...config,
+            sequence: sequence.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+        });
+    };
+
+    const addStep = () => {
+        onChange({
+            ...config,
+            sequence: [...sequence, { id: `ps-${Date.now()}`, midi: 60, lyric: "" }],
+        });
+    };
+
+    return (
+        <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+                <div>
+                    <label className="block text-[11px] font-extrabold text-indigo-700 mb-1">
+                        Song / Exercise Title
+                    </label>
+                    <input
+                        type="text"
+                        value={config.songTitle ?? ""}
+                        onChange={(e) => onChange({ ...config, songTitle: e.target.value })}
+                        placeholder="e.g. Twinkle Twinkle Little Star"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold"
+                    />
+                </div>
+                <div>
+                    <label className="block text-[11px] font-extrabold text-indigo-700 mb-1">
+                        Default Key Labels
+                    </label>
+                    <select
+                        value={config.labelStyle ?? "letters"}
+                        onChange={(e) =>
+                            onChange({
+                                ...config,
+                                labelStyle: e.target.value as PianoStudioConfig["labelStyle"],
+                            })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold bg-slate-50"
+                    >
+                        <option value="letters">C D E (Western)</option>
+                        <option value="solfege">Do Re Mi (Solfege)</option>
+                        <option value="sargam">Sa Re Ga (Indian Classical)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div className="space-y-2">
+                <span className="text-xs font-black uppercase tracking-wider text-slate-500">
+                    Melody Notes (Follow-the-Glow Sequence)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {sequence.map((step, idx) => (
+                        <div
+                            key={step.id}
+                            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2"
+                        >
+                            <span className="text-[11px] font-black text-slate-400 w-5 text-center">
+                                {idx + 1}
+                            </span>
+                            <select
+                                value={step.midi}
+                                onChange={(e) =>
+                                    updateStep(idx, { midi: Number(e.target.value) })
+                                }
+                                className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold bg-indigo-50/60"
+                            >
+                                {PIANO_NOTE_OPTIONS.map((m) => (
+                                    <option key={m} value={m}>
+                                        {midiToNoteName(m)}
+                                    </option>
+                                ))}
+                            </select>
+                            <input
+                                type="text"
+                                value={step.lyric ?? ""}
+                                onChange={(e) => updateStep(idx, { lyric: e.target.value })}
+                                placeholder="Lyric (optional)"
+                                className="flex-1 min-w-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold"
+                            />
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    onChange({
+                                        ...config,
+                                        sequence: sequence.filter((_, i) => i !== idx),
+                                    })
+                                }
+                                className="text-rose-500 cursor-pointer"
+                            >
+                                <Trash2 className="h-4 w-4" />
+                            </button>
+                        </div>
+                    ))}
+                </div>
+                <button
+                    type="button"
+                    onClick={addStep}
+                    className="inline-flex items-center gap-1.5 rounded-xl border-2 border-dashed border-indigo-300 px-4 py-2 text-xs font-extrabold text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                >
+                    <Plus className="h-4 w-4" /> Add Melody Note
+                </button>
             </div>
         </div>
     );
