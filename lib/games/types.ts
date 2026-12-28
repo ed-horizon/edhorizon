@@ -206,6 +206,7 @@ export interface GameFeatureAccessRow {
     user_id: string;
     role_scope: "teacher" | "student";
     enabled: boolean;
+    allowed_game_types?: GameType[] | null;
     granted_by: string | null;
     updated_at: string;
 }
@@ -216,6 +217,7 @@ export interface AccessUserSummary {
     email: string;
     role: string;
     enabled: boolean;
+    allowed_game_types?: GameType[] | null;
     assigned_game_count?: number;
 }
 
@@ -345,3 +347,44 @@ export const GAME_TYPE_META: Record<GameType, GameTypeMeta> = {
 };
 
 export const GAME_TYPES_LIST: GameTypeMeta[] = Object.values(GAME_TYPE_META);
+
+export const ALL_GAME_TYPES: GameType[] = GAME_TYPES_LIST.map((m) => m.type);
+
+export interface GameCategory {
+    id: string;
+    label: string;
+    subtitle: string;
+    emoji: string;
+    gameTypes: GameType[];
+}
+
+export const GAME_CATEGORIES: GameCategory[] = [
+    {
+        id: "languages",
+        label: "Languages & English",
+        subtitle: "Phonics, grammar, spelling & vocabulary",
+        emoji: "📚",
+        gameTypes: ["balloon_pop", "monster_sort", "word_train", "memory_match"],
+    },
+    {
+        id: "mathematics",
+        label: "Mathematics & Logic",
+        subtitle: "Arithmetic, abacus, fractions & number sense",
+        emoji: "🔢",
+        gameTypes: ["math_balance", "abacus_master"],
+    },
+    {
+        id: "general",
+        label: "General & Multi-Subject",
+        subtitle: "Quizzes, GK, science & matching across any subject",
+        emoji: "🌍",
+        gameTypes: ["frog_hopper", "match_following"],
+    },
+    {
+        id: "music",
+        label: "Arts & Music",
+        subtitle: "Instruments, chords, scales & ear training",
+        emoji: "🎵",
+        gameTypes: ["guitar_studio", "piano_studio"],
+    },
+];

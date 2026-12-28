@@ -81,6 +81,17 @@ export async function POST(req: NextRequest) {
         if (!VALID_TYPES.includes(gameType)) {
             return NextResponse.json({ error: "Invalid game type" }, { status: 400 });
         }
+        if (
+            !viewer.isAdmin &&
+            viewer.isTeacher &&
+            Array.isArray(viewer.allowedGameTypes) &&
+            !viewer.allowedGameTypes.includes(gameType)
+        ) {
+            return NextResponse.json(
+                { error: "This game type is not enabled for your account" },
+                { status: 403 }
+            );
+        }
         const title = String(body.title ?? "").trim();
         if (!title) {
             return NextResponse.json({ error: "Title is required" }, { status: 400 });
