@@ -9,6 +9,8 @@ export const DEFAULT_TEMPLATE_IDS = new Set<string>([
     "demo-math-balance-1",
     "demo-match-following-1",
     "demo-abacus-master-1",
+    "demo-guitar-studio-1",
+    "demo-piano-studio-1",
 ]);
 
 /**
@@ -51,8 +53,8 @@ export function mergeWithDefaultTemplates(
 /**
  * Filters the combined game list for the current viewer:
  * - Students: only games actively assigned to them.
- * - Teachers: all default templates + only custom games created by that teacher.
- * - Admins: all default templates + all custom games.
+ * - Teachers & Admins: all default templates, their own created games, and
+ *   games created by other teachers (shown in separate Game Studio tabs).
  */
 export function filterGamesForViewer(
     allGames: LearningGame[],
@@ -73,38 +75,36 @@ export function filterGamesForViewer(
         return allGames.filter((g) => assignedIds.has(g.id));
     }
 
-    if (viewer.isAdmin) {
-        return allGames;
-    }
-
-    // Teachers always see every default template plus their own created custom games
-    return allGames.filter(
-        (g) => isDefaultTemplateGame(g) || g.created_by === viewer.id
-    );
+    return allGames;
 }
 
 /**
- * Splits a viewer's visible games into the two library sections:
- * - defaultTemplates: all protected built-in templates
- * - myCreatedGames: custom games created by the respective teacher (or all custom games for admin)
+ * Splits a viewer's visible games into the three Game Studio tabs:
+ * - defaultTemplates: all protected built-in default games
+ * - myCreatedGames: custom games created by the currently signed-in teacher/admin
+ * - teacherCreatedGames: custom games created by other teachers
  */
 export function partitionLibraryGames(
     games: LearningGame[],
-    viewer: { id: string; isAdmin: boolean }
+    viewer: { id: string; isAdmin?: boolean }
 ): {
     defaultTemplates: LearningGame[];
     myCreatedGames: LearningGame[];
+    teacherCreatedGames: LearningGame[];
 } {
     const defaultTemplates: LearningGame[] = [];
     const myCreatedGames: LearningGame[] = [];
+    const teacherCreatedGames: LearningGame[] = [];
 
     for (const game of games) {
         if (isDefaultTemplateGame(game)) {
             defaultTemplates.push(game);
-        } else if (viewer.isAdmin || game.created_by === viewer.id) {
+        } else if (game.created_by === viewer.id) {
             myCreatedGames.push(game);
+        } else {
+            teacherCreatedGames.push(game);
         }
     }
 
-    return { defaultTemplates, myCreatedGames };
+    return { defaultTemplates, myCreatedGames, teacherCreatedGames };
 }

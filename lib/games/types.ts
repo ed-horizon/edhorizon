@@ -6,7 +6,9 @@ export type GameType =
     | "frog_hopper"
     | "math_balance"
     | "match_following"
-    | "abacus_master";
+    | "abacus_master"
+    | "guitar_studio"
+    | "piano_studio";
 
 export interface BalloonPopRound {
     id: string;
@@ -126,6 +128,32 @@ export interface AbacusConfig {
     showRodValues: boolean;
 }
 
+export interface GuitarStep {
+    id: string;
+    label: string;
+    stringIndex: number; // 0 (high e) to 5 (low E)
+    fret: number; // 0..5
+}
+
+export interface GuitarStudioConfig {
+    defaultMode?: "teach" | "follow" | "ear";
+    chords: string[];
+    sequence: GuitarStep[];
+}
+
+export interface PianoStep {
+    id: string;
+    midi: number; // 60 (C4) .. 84 (C6)
+    lyric?: string;
+}
+
+export interface PianoStudioConfig {
+    defaultMode?: "teach" | "follow" | "ear";
+    labelStyle?: "letters" | "solfege" | "sargam";
+    songTitle: string;
+    sequence: PianoStep[];
+}
+
 export type GameConfig =
     | BalloonPopConfig
     | MonsterSortConfig
@@ -134,7 +162,9 @@ export type GameConfig =
     | FrogHopperConfig
     | MathBalanceConfig
     | MatchFollowingConfig
-    | AbacusConfig;
+    | AbacusConfig
+    | GuitarStudioConfig
+    | PianoStudioConfig;
 
 export interface LearningGame {
     id: string;
@@ -289,6 +319,28 @@ export const GAME_TYPE_META: Record<GameType, GameTypeMeta> = {
         gradient: "from-amber-300 via-orange-400 to-red-400",
         badgeBg: "bg-orange-100 text-orange-900 border-orange-200",
         accentColor: "#ea580c",
+    },
+    guitar_studio: {
+        type: "guitar_studio",
+        name: "Acoustic Guitar Studio",
+        shortName: "Guitar",
+        tagline: "Pluck real acoustic strings, master chords, and follow glowing frets!",
+        bestFor: "Guitar strings, finger positions, beginner chords & ear training",
+        emoji: "🎸",
+        gradient: "from-amber-500 via-orange-500 to-rose-600",
+        badgeBg: "bg-amber-100 text-amber-900 border-amber-200",
+        accentColor: "#d97706",
+    },
+    piano_studio: {
+        type: "piano_studio",
+        name: "Grand Piano Studio",
+        shortName: "Piano",
+        tagline: "Play instant-response grand piano keys, melodies, chords & ear drills!",
+        bestFor: "Piano melodies, C-D-E / Do-Re-Mi / Sa-Re-Ga scales & singing pitch",
+        emoji: "🎹",
+        gradient: "from-indigo-500 via-violet-500 to-fuchsia-500",
+        badgeBg: "bg-indigo-100 text-indigo-900 border-indigo-200",
+        accentColor: "#6366f1",
     },
 };
 

@@ -25,6 +25,8 @@ const VALID_TYPES: GameType[] = [
     "math_balance",
     "match_following",
     "abacus_master",
+    "guitar_studio",
+    "piano_studio",
 ];
 
 export async function GET() {
@@ -51,12 +53,16 @@ export async function GET() {
         });
     }
 
-    const { defaultTemplates, myCreatedGames } = partitionLibraryGames(visibleGames, viewer);
+    const { defaultTemplates, myCreatedGames, teacherCreatedGames } = partitionLibraryGames(
+        visibleGames,
+        viewer
+    );
 
     return NextResponse.json({
         games: visibleGames,
         defaultTemplates,
         myCreatedGames,
+        teacherCreatedGames,
         assignments,
         sessions,
         demoMode,
