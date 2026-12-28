@@ -94,6 +94,30 @@ export async function listAllGames(): Promise<LearningGame[]> {
             .select("*")
             .order("updated_at", { ascending: false });
         const rows = (data ?? []) as LearningGame[];
+
+        const creatorIds = Array.from(
+            new Set(rows.map((r) => r.created_by).filter((id): id is string => Boolean(id)))
+        );
+        if (creatorIds.length > 0) {
+            const { data: profiles } = await admin
+                .from("profiles")
+                .select("id, full_name, email")
+                .in("id", creatorIds);
+            const nameMap = new Map(
+                (profiles ?? []).map((p) => [
+                    p.id as string,
+                    (p.full_name as string | null) ||
+                        (p.email as string | null)?.split("@")[0] ||
+                        "Teacher",
+                ])
+            );
+            for (const row of rows) {
+                if (row.created_by && !row.created_by_name) {
+                    row.created_by_name = nameMap.get(row.created_by) ?? "Teacher";
+                }
+            }
+        }
+
         return mergeWithDefaultTemplates(rows, DEMO_STARTER_GAMES);
     }
     const store = readLocalStore();

@@ -8,11 +8,13 @@ import {
     type AbacusConfig,
     type BalloonPopConfig,
     type FrogHopperConfig,
+    type GuitarStudioConfig,
     type LearningGame,
     type MatchFollowingConfig,
     type MathBalanceConfig,
     type MemoryMatchConfig,
     type MonsterSortConfig,
+    type PianoStudioConfig,
     type WordTrainConfig,
 } from "@/lib/games/types";
 import { isSoundMuted, setSoundMuted } from "@/lib/games/sound";
@@ -24,6 +26,8 @@ import { FrogHopperGame } from "./engines/FrogHopperGame";
 import { MathBalanceGame } from "./engines/MathBalanceGame";
 import { MatchFollowingGame } from "./engines/MatchFollowingGame";
 import { AbacusGame } from "./engines/AbacusGame";
+import { GuitarStudioGame } from "./engines/GuitarStudioGame";
+import { PianoStudioGame } from "./engines/PianoStudioGame";
 import { GameCelebration } from "./GameCelebration";
 
 interface GamePlayerStageProps {
@@ -224,6 +228,20 @@ export function GamePlayerStage({
                 {game.game_type === "abacus_master" && (
                     <AbacusGame
                         config={game.config as AbacusConfig}
+                        liveMode={liveMode}
+                        onComplete={handleComplete}
+                    />
+                )}
+                {game.game_type === "guitar_studio" && (
+                    <GuitarStudioGame
+                        config={game.config as GuitarStudioConfig}
+                        liveMode={liveMode}
+                        onComplete={handleComplete}
+                    />
+                )}
+                {game.game_type === "piano_studio" && (
+                    <PianoStudioGame
+                        config={game.config as PianoStudioConfig}
                         liveMode={liveMode}
                         onComplete={handleComplete}
                     />

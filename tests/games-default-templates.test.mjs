@@ -124,21 +124,23 @@ test("Default templates are strictly identified and protected from modification/
     assert.equal(isDefaultTemplateGame(makeCustomGame()), false);
 });
 
-test("Multiple teacher accounts each see all default templates and only their own created games", () => {
+test("Multiple teacher accounts each see Default Games, My Creations, and Teacher Created Games separately", () => {
     const teacherAGame = makeCustomGame({
         id: "55555555-5555-4555-8555-555555555555",
         title: "Teacher A Fractions",
         created_by: "teacher-a",
+        created_by_name: "Teacher A",
     });
     const teacherBGame = makeCustomGame({
         id: "66666666-6666-4666-8666-666666666666",
         title: "Teacher B Grammar",
         created_by: "teacher-b",
+        created_by_name: "Teacher B",
     });
 
     const allGames = mergeWithDefaultTemplates([teacherAGame, teacherBGame], DEMO_STARTER_GAMES);
 
-    // Teacher A
+    // Teacher A: Default Games (all), My Creations (Teacher A), Teacher Created Games (Teacher B)
     const visibleA = filterGamesForViewer(allGames, [], {
         id: "teacher-a",
         isAdmin: false,
@@ -151,8 +153,12 @@ test("Multiple teacher accounts each see all default templates and only their ow
         sectionsA.myCreatedGames.map((g) => g.title),
         ["Teacher A Fractions"]
     );
+    assert.deepEqual(
+        sectionsA.teacherCreatedGames.map((g) => g.title),
+        ["Teacher B Grammar"]
+    );
 
-    // Teacher B
+    // Teacher B: Default Games (all), My Creations (Teacher B), Teacher Created Games (Teacher A)
     const visibleB = filterGamesForViewer(allGames, [], {
         id: "teacher-b",
         isAdmin: false,
@@ -165,8 +171,12 @@ test("Multiple teacher accounts each see all default templates and only their ow
         sectionsB.myCreatedGames.map((g) => g.title),
         ["Teacher B Grammar"]
     );
+    assert.deepEqual(
+        sectionsB.teacherCreatedGames.map((g) => g.title),
+        ["Teacher A Fractions"]
+    );
 
-    // Brand-new future Teacher C (0 custom games) still gets all default templates
+    // Brand-new future Teacher C (0 custom games) still gets all Default Games + other teachers' games
     const visibleC = filterGamesForViewer(allGames, [], {
         id: "teacher-c-new",
         isAdmin: false,
@@ -176,6 +186,7 @@ test("Multiple teacher accounts each see all default templates and only their ow
     const sectionsC = partitionLibraryGames(visibleC, { id: "teacher-c-new", isAdmin: false });
     assert.equal(sectionsC.defaultTemplates.length, DEMO_STARTER_GAMES.length);
     assert.equal(sectionsC.myCreatedGames.length, 0);
+    assert.equal(sectionsC.teacherCreatedGames.length, 2);
 });
 
 test("Students only see games actively assigned to them", () => {

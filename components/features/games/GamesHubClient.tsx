@@ -7,7 +7,9 @@ import {
     ArrowLeft,
     ArrowUpRight,
     Copy,
+    FolderHeart,
     Gamepad2,
+    Layers,
     LayoutGrid,
     MonitorPlay,
     Pencil,
@@ -67,6 +69,8 @@ const ART_CLASS: Record<GameType, string> = {
     math_balance: "game-art-math_balance",
     match_following: "game-art-match_following",
     abacus_master: "game-art-abacus_master",
+    guitar_studio: "game-art-guitar_studio",
+    piano_studio: "game-art-piano_studio",
 };
 
 export function GamesHubClient({
@@ -89,13 +93,14 @@ export function GamesHubClient({
     const [teachers, setTeachers] = useState<AccessUserSummary[]>(initialTeachers);
     const [students, setStudents] = useState<AccessUserSummary[]>(initialStudents);
 
-    const [activeTab, setActiveTab] = useState<"library" | "permissions" | "arcade">(
-        canManage ? "library" : "arcade"
-    );
+    const [activeTab, setActiveTab] = useState<
+        "defaults" | "mine" | "community" | "permissions" | "arcade"
+    >(canManage ? "defaults" : "arcade");
     const [filterType, setFilterType] = useState<GameType | "all">("all");
     const [searchQuery, setSearchQuery] = useState("");
     const [builderOpen, setBuilderOpen] = useState(false);
     const [editingGame, setEditingGame] = useState<LearningGame | null>(null);
+    const [builderForceCopy, setBuilderForceCopy] = useState(false);
     const [assigningGame, setAssigningGame] = useState<LearningGame | null>(null);
     const [inlinePlay, setInlinePlay] = useState<{
         game: LearningGame;
@@ -155,12 +160,29 @@ export function GamesHubClient({
         return matchesType && matchesQuery;
     });
 
-    const { defaultTemplates: allDefaultTemplates, myCreatedGames: allMyCreatedGames } =
-        partitionLibraryGames(games, viewer);
+    const {
+        defaultTemplates: allDefaultTemplates,
+        myCreatedGames: allMyCreatedGames,
+        teacherCreatedGames: allTeacherCreatedGames,
+    } = partitionLibraryGames(games, viewer);
     const {
         defaultTemplates: filteredDefaultTemplates,
         myCreatedGames: filteredMyCreatedGames,
+        teacherCreatedGames: filteredTeacherCreatedGames,
     } = partitionLibraryGames(filteredGames, viewer);
+
+    const activeStudioGames =
+        activeTab === "defaults"
+            ? filteredDefaultTemplates
+            : activeTab === "mine"
+              ? filteredMyCreatedGames
+              : filteredTeacherCreatedGames;
+    const activeStudioTotalCount =
+        activeTab === "defaults"
+            ? allDefaultTemplates.length
+            : activeTab === "mine"
+              ? allMyCreatedGames.length
+              : allTeacherCreatedGames.length;
 
     const totalStars = sessions.reduce((sum, s) => sum + (s.stars ?? 0), 0);
     const enabledTeachersCount = teachers.filter((t) => t.enabled).length;
@@ -214,30 +236,87 @@ export function GamesHubClient({
                     </div>
 
                     <div className="space-y-1.5">
-                        <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                            Views
-                        </p>
-
                         {canManage ? (
                             <>
+                                <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                                    Game Studio
+                                </p>
+
                                 <button
                                     type="button"
-                                    onClick={() => setActiveTab("library")}
-                                    className={`w-full flex items-center gap-3 rounded-full px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
-                                        activeTab === "library"
+                                    onClick={() => setActiveTab("defaults")}
+                                    className={`w-full flex items-center justify-between gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                                        activeTab === "defaults"
                                             ? "bg-white text-zinc-900 shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)]"
                                             : "text-zinc-600 hover:bg-white/45 hover:text-zinc-900"
                                     }`}
                                 >
-                                    <LayoutGrid
-                                        className={`h-4 w-4 ${
-                                            activeTab === "library"
-                                                ? "text-[#f27449]"
-                                                : "text-zinc-500"
-                                        }`}
-                                    />
-                                    Game Studio
+                                    <span className="flex items-center gap-3 min-w-0">
+                                        <Layers
+                                            className={`h-4 w-4 shrink-0 ${
+                                                activeTab === "defaults"
+                                                    ? "text-[#f27449]"
+                                                    : "text-zinc-500"
+                                            }`}
+                                        />
+                                        <span className="truncate">Default Games</span>
+                                    </span>
+                                    <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-zinc-600 shrink-0">
+                                        {allDefaultTemplates.length}
+                                    </span>
                                 </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab("mine")}
+                                    className={`w-full flex items-center justify-between gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                                        activeTab === "mine"
+                                            ? "bg-white text-zinc-900 shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)]"
+                                            : "text-zinc-600 hover:bg-white/45 hover:text-zinc-900"
+                                    }`}
+                                >
+                                    <span className="flex items-center gap-3 min-w-0">
+                                        <FolderHeart
+                                            className={`h-4 w-4 shrink-0 ${
+                                                activeTab === "mine"
+                                                    ? "text-[#f27449]"
+                                                    : "text-zinc-500"
+                                            }`}
+                                        />
+                                        <span className="truncate">My Creations</span>
+                                    </span>
+                                    <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-zinc-600 shrink-0">
+                                        {allMyCreatedGames.length}
+                                    </span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab("community")}
+                                    className={`w-full flex items-center justify-between gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                                        activeTab === "community"
+                                            ? "bg-white text-zinc-900 shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)]"
+                                            : "text-zinc-600 hover:bg-white/45 hover:text-zinc-900"
+                                    }`}
+                                >
+                                    <span className="flex items-center gap-3 min-w-0">
+                                        <Users
+                                            className={`h-4 w-4 shrink-0 ${
+                                                activeTab === "community"
+                                                    ? "text-[#f27449]"
+                                                    : "text-zinc-500"
+                                            }`}
+                                        />
+                                        <span className="truncate">Teacher Created</span>
+                                    </span>
+                                    <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-zinc-600 shrink-0">
+                                        {allTeacherCreatedGames.length}
+                                    </span>
+                                </button>
+
+                                <p className="px-3 pt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                                    Preview
+                                </p>
 
                                 <button
                                     type="button"
@@ -259,14 +338,19 @@ export function GamesHubClient({
                                 </button>
                             </>
                         ) : (
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab("arcade")}
-                                className="w-full flex items-center gap-3 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-zinc-900 shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)] cursor-pointer"
-                            >
-                                <LayoutGrid className="h-4 w-4 text-[#f27449]" />
-                                My Games
-                            </button>
+                            <>
+                                <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                                    Views
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab("arcade")}
+                                    className="w-full flex items-center gap-3 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-zinc-900 shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)] cursor-pointer"
+                                >
+                                    <LayoutGrid className="h-4 w-4 text-[#f27449]" />
+                                    My Games
+                                </button>
+                            </>
                         )}
                     </div>
                 </div>
@@ -440,7 +524,7 @@ export function GamesHubClient({
                                             : "games-glass text-zinc-600 hover:bg-white/70"
                                     }`}
                                 >
-                                    All ({games.length})
+                                    All ({showStudentView ? games.length : activeStudioTotalCount})
                                 </button>
                                 {GAME_TYPES_LIST.map((item) => (
                                     <button
@@ -553,157 +637,39 @@ export function GamesHubClient({
                                 </div>
                             )
                         ) : (
-                            <div className="space-y-8">
-                                {/* SECTION 1: DEFAULT GAME TEMPLATES (always available & protected) */}
-                                <section className="space-y-4">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                                        <div>
-                                            <div className="flex items-center gap-2.5">
-                                                <h2 className="text-lg font-bold tracking-tight text-zinc-900">
-                                                    Default Game Templates
-                                                </h2>
-                                                <span className="rounded-full bg-white/85 border border-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-700">
-                                                    {filteredDefaultTemplates.length}
-                                                    {filterType !== "all" || searchQuery.trim()
-                                                        ? ` / ${allDefaultTemplates.length}`
-                                                        : ""}
-                                                </span>
-                                            </div>
-                                            <p className="text-xs font-medium text-zinc-500 mt-0.5">
-                                                Built-in templates permanently available to every teacher. Play directly or customize your own copy without modifying the original.
-                                            </p>
+                            <section className="space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                    <div>
+                                        <div className="flex items-center gap-2.5">
+                                            <h2 className="text-lg font-bold tracking-tight text-zinc-900">
+                                                {activeTab === "defaults"
+                                                    ? "Default Games"
+                                                    : activeTab === "mine"
+                                                      ? "My Creations"
+                                                      : "Teacher Created Games"}
+                                            </h2>
+                                            <span className="rounded-full bg-white/85 border border-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-700">
+                                                {activeStudioGames.length}
+                                                {filterType !== "all" || searchQuery.trim()
+                                                    ? ` / ${activeStudioTotalCount}`
+                                                    : ""}
+                                            </span>
                                         </div>
+                                        <p className="text-xs font-medium text-zinc-500 mt-0.5">
+                                            {activeTab === "defaults"
+                                                ? "Built-in default templates permanently available to every teacher. Play directly or click Use & Customize to create your own version."
+                                                : activeTab === "mine"
+                                                  ? "Games you have created or customized. Edit, share, or delete anytime without affecting default templates."
+                                                  : "Custom games created by other teachers. Play in live class, share with your students, or customize your own copy."}
+                                        </p>
                                     </div>
 
-                                    {filteredDefaultTemplates.length === 0 ? (
-                                        <div className="rounded-[2rem] games-glass p-8 text-center">
-                                            <p className="text-xs font-medium text-zinc-500">
-                                                No default templates match this filter.
-                                            </p>
-                                        </div>
-                                    ) : (
-                                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                                            {filteredDefaultTemplates.map((game) => {
-                                                const meta = GAME_TYPE_META[game.game_type];
-                                                const assignedCount = assignedCountForGame(game.id);
-
-                                                return (
-                                                    <motion.div
-                                                        key={game.id}
-                                                        layout
-                                                        whileHover={{ y: -4 }}
-                                                        className="flex flex-col rounded-[2rem] games-glass-strong p-2.5 transition"
-                                                    >
-                                                        <div
-                                                            onClick={() =>
-                                                                setInlinePlay({
-                                                                    game,
-                                                                    liveMode: true,
-                                                                })
-                                                            }
-                                                            className={`relative h-36 w-full overflow-hidden rounded-[1.5rem] ${ART_CLASS[game.game_type]} p-4 flex flex-col justify-between cursor-pointer group`}
-                                                        >
-                                                            <div className="flex items-center justify-between">
-                                                                <span className="rounded-full bg-white/80 backdrop-blur-md px-3 py-1 text-[11px] font-semibold text-zinc-700">
-                                                                    {meta.shortName}
-                                                                </span>
-                                                                <span className="text-2xl drop-shadow-xs">
-                                                                    {meta.emoji}
-                                                                </span>
-                                                            </div>
-
-                                                            <div className="flex items-end justify-between gap-2">
-                                                                <h3 className="text-lg font-bold tracking-tight text-zinc-900 leading-tight line-clamp-2">
-                                                                    {game.title}
-                                                                </h3>
-                                                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/90 text-[#f27449] shadow-sm group-hover:scale-110 transition">
-                                                                    <ArrowUpRight className="h-4 w-4" />
-                                                                </span>
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="flex flex-1 flex-col px-2.5 pt-3.5 pb-1.5 space-y-3.5">
-                                                            <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-500">
-                                                                <span>
-                                                                    {game.subject} · {game.grade_level}
-                                                                </span>
-                                                                {assignedCount > 0 && (
-                                                                    <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-emerald-700">
-                                                                        {assignedCount} kid
-                                                                        {assignedCount > 1 ? "s" : ""}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-
-                                                            <div className="mt-auto space-y-2">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() =>
-                                                                        setInlinePlay({
-                                                                            game,
-                                                                            liveMode: true,
-                                                                        })
-                                                                    }
-                                                                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 active:scale-95 transition cursor-pointer"
-                                                                >
-                                                                    <MonitorPlay className="h-3.5 w-3.5 text-[#f7a38e]" />
-                                                                    Teach Now
-                                                                </button>
-
-                                                                <div className="flex items-center gap-1.5">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => setAssigningGame(game)}
-                                                                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-white/75 border border-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-white transition cursor-pointer"
-                                                                    >
-                                                                        <Users className="h-3.5 w-3.5 text-[#f27449]" />
-                                                                        Share to Kids
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            setEditingGame(game);
-                                                                            setBuilderOpen(true);
-                                                                        }}
-                                                                        className="inline-flex items-center justify-center gap-1 rounded-full bg-white/75 border border-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-white transition cursor-pointer"
-                                                                    >
-                                                                        <Copy className="h-3 w-3" />
-                                                                        Use &amp; Customize
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </motion.div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
-                                </section>
-
-                                {/* SECTION 2: MY CREATED GAMES (teacher's own saved custom games) */}
-                                <section className="space-y-4">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                                        <div>
-                                            <div className="flex items-center gap-2.5">
-                                                <h2 className="text-lg font-bold tracking-tight text-zinc-900">
-                                                    My Created Games
-                                                </h2>
-                                                <span className="rounded-full bg-white/85 border border-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-700">
-                                                    {filteredMyCreatedGames.length}
-                                                    {filterType !== "all" || searchQuery.trim()
-                                                        ? ` / ${allMyCreatedGames.length}`
-                                                        : ""}
-                                                </span>
-                                            </div>
-                                            <p className="text-xs font-medium text-zinc-500 mt-0.5">
-                                                Custom games you have created or customized. Edit or delete anytime without affecting default templates.
-                                            </p>
-                                        </div>
-
+                                    {activeTab === "mine" && (
                                         <button
                                             type="button"
                                             onClick={() => {
                                                 setEditingGame(null);
+                                                setBuilderForceCopy(false);
                                                 setBuilderOpen(true);
                                             }}
                                             className="inline-flex items-center gap-1.5 rounded-full bg-white/85 border border-white px-4 py-2 text-xs font-semibold text-zinc-800 hover:bg-white transition cursor-pointer"
@@ -711,131 +677,166 @@ export function GamesHubClient({
                                             <Plus className="h-3.5 w-3.5 text-[#f27449]" />
                                             Create New Game
                                         </button>
+                                    )}
+                                </div>
+
+                                {activeStudioGames.length === 0 ? (
+                                    <div className="rounded-[2rem] games-glass p-10 text-center">
+                                        <div className="mx-auto mb-3 h-10 w-10 rounded-full games-orb opacity-80" />
+                                        <h3 className="text-base font-bold text-zinc-900">
+                                            {activeStudioTotalCount === 0
+                                                ? activeTab === "mine"
+                                                    ? "No games created by you yet"
+                                                    : activeTab === "community"
+                                                      ? "No games created by other teachers yet"
+                                                      : "No default games available"
+                                                : "No games match this filter"}
+                                        </h3>
+                                        <p className="mt-1 text-xs font-medium text-zinc-500">
+                                            {activeStudioTotalCount === 0
+                                                ? activeTab === "mine"
+                                                    ? "Click Create New Game or pick any game from Default Games and click Use & Customize."
+                                                    : activeTab === "community"
+                                                      ? "Games created by other teachers will appear here automatically."
+                                                      : "Try refreshing the page."
+                                                : "Try clearing your search or switching the game type filter."}
+                                        </p>
                                     </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                                        {activeStudioGames.map((game) => {
+                                            const meta = GAME_TYPE_META[game.game_type];
+                                            const assignedCount = assignedCountForGame(game.id);
+                                            const isDefault = isDefaultTemplateGame(game);
+                                            const isOwner = !isDefault && game.created_by === viewer.id;
+                                            const canEditOrDelete = !isDefault && (isOwner || viewer.isAdmin);
 
-                                    {filteredMyCreatedGames.length === 0 ? (
-                                        <div className="rounded-[2rem] games-glass p-10 text-center">
-                                            <div className="mx-auto mb-3 h-10 w-10 rounded-full games-orb opacity-80" />
-                                            <h3 className="text-base font-bold text-zinc-900">
-                                                {allMyCreatedGames.length === 0
-                                                    ? "No custom games yet"
-                                                    : "No created games match this filter"}
-                                            </h3>
-                                            <p className="mt-1 text-xs font-medium text-zinc-500">
-                                                {allMyCreatedGames.length === 0
-                                                    ? "Click Create New Game or Use & Customize on any default template above to save your own version."
-                                                    : "Try clearing your search or switching the game type filter."}
-                                            </p>
-                                        </div>
-                                    ) : (
-                                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                                            {filteredMyCreatedGames.map((game) => {
-                                                const meta = GAME_TYPE_META[game.game_type];
-                                                const assignedCount = assignedCountForGame(game.id);
-
-                                                return (
-                                                    <motion.div
-                                                        key={game.id}
-                                                        layout
-                                                        whileHover={{ y: -4 }}
-                                                        className="flex flex-col rounded-[2rem] games-glass-strong p-2.5 transition"
+                                            return (
+                                                <motion.div
+                                                    key={game.id}
+                                                    layout
+                                                    whileHover={{ y: -4 }}
+                                                    className="flex flex-col rounded-[2rem] games-glass-strong p-2.5 transition"
+                                                >
+                                                    <div
+                                                        onClick={() =>
+                                                            setInlinePlay({
+                                                                game,
+                                                                liveMode: true,
+                                                            })
+                                                        }
+                                                        className={`relative h-36 w-full overflow-hidden rounded-[1.5rem] ${ART_CLASS[game.game_type]} p-4 flex flex-col justify-between cursor-pointer group`}
                                                     >
-                                                        <div
-                                                            onClick={() =>
-                                                                setInlinePlay({
-                                                                    game,
-                                                                    liveMode: true,
-                                                                })
-                                                            }
-                                                            className={`relative h-36 w-full overflow-hidden rounded-[1.5rem] ${ART_CLASS[game.game_type]} p-4 flex flex-col justify-between cursor-pointer group`}
-                                                        >
-                                                            <div className="flex items-center justify-between">
-                                                                <span className="rounded-full bg-white/80 backdrop-blur-md px-3 py-1 text-[11px] font-semibold text-zinc-700">
-                                                                    {meta.shortName}
-                                                                </span>
-                                                                <span className="text-2xl drop-shadow-xs">
-                                                                    {meta.emoji}
-                                                                </span>
-                                                            </div>
-
-                                                            <div className="flex items-end justify-between gap-2">
-                                                                <h3 className="text-lg font-bold tracking-tight text-zinc-900 leading-tight line-clamp-2">
-                                                                    {game.title}
-                                                                </h3>
-                                                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/90 text-[#f27449] shadow-sm group-hover:scale-110 transition">
-                                                                    <ArrowUpRight className="h-4 w-4" />
-                                                                </span>
-                                                            </div>
+                                                        <div className="flex items-center justify-between">
+                                                            <span className="rounded-full bg-white/80 backdrop-blur-md px-3 py-1 text-[11px] font-semibold text-zinc-700">
+                                                                {meta.shortName}
+                                                            </span>
+                                                            <span className="text-2xl drop-shadow-xs">
+                                                                {meta.emoji}
+                                                            </span>
                                                         </div>
 
-                                                        <div className="flex flex-1 flex-col px-2.5 pt-3.5 pb-1.5 space-y-3.5">
-                                                            <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-500">
-                                                                <span>
-                                                                    {game.subject} · {game.grade_level}
-                                                                </span>
-                                                                {assignedCount > 0 && (
-                                                                    <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-emerald-700">
-                                                                        {assignedCount} kid
-                                                                        {assignedCount > 1 ? "s" : ""}
-                                                                    </span>
-                                                                )}
-                                                            </div>
+                                                        <div className="flex items-end justify-between gap-2">
+                                                            <h3 className="text-lg font-bold tracking-tight text-zinc-900 leading-tight line-clamp-2">
+                                                                {game.title}
+                                                            </h3>
+                                                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/90 text-[#f27449] shadow-sm group-hover:scale-110 transition">
+                                                                <ArrowUpRight className="h-4 w-4" />
+                                                            </span>
+                                                        </div>
+                                                    </div>
 
-                                                            <div className="mt-auto space-y-2">
+                                                    <div className="flex flex-1 flex-col px-2.5 pt-3.5 pb-1.5 space-y-3.5">
+                                                        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-zinc-500">
+                                                            <span className="truncate">
+                                                                {game.subject} · {game.grade_level}
+                                                            </span>
+                                                            {activeTab === "community" && game.created_by_name && (
+                                                                <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-indigo-700 shrink-0 max-w-[130px] truncate">
+                                                                    By {game.created_by_name}
+                                                                </span>
+                                                            )}
+                                                            {activeTab !== "community" && assignedCount > 0 && (
+                                                                <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-emerald-700 shrink-0">
+                                                                    {assignedCount} kid
+                                                                    {assignedCount > 1 ? "s" : ""}
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                        <div className="mt-auto space-y-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setInlinePlay({
+                                                                        game,
+                                                                        liveMode: true,
+                                                                    })
+                                                                }
+                                                                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 active:scale-95 transition cursor-pointer"
+                                                            >
+                                                                <MonitorPlay className="h-3.5 w-3.5 text-[#f7a38e]" />
+                                                                Teach Now
+                                                            </button>
+
+                                                            <div className="flex items-center gap-1.5">
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() =>
-                                                                        setInlinePlay({
-                                                                            game,
-                                                                            liveMode: true,
-                                                                        })
-                                                                    }
-                                                                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 active:scale-95 transition cursor-pointer"
+                                                                    onClick={() => setAssigningGame(game)}
+                                                                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-white/75 border border-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-white transition cursor-pointer"
                                                                 >
-                                                                    <MonitorPlay className="h-3.5 w-3.5 text-[#f7a38e]" />
-                                                                    Teach Now
+                                                                    <Users className="h-3.5 w-3.5 text-[#f27449]" />
+                                                                    Share to Kids
                                                                 </button>
 
-                                                                <div className="flex items-center gap-1.5">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => setAssigningGame(game)}
-                                                                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-white/75 border border-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-white transition cursor-pointer"
-                                                                    >
-                                                                        <Users className="h-3.5 w-3.5 text-[#f27449]" />
-                                                                        Share to Kids
-                                                                    </button>
+                                                                {canEditOrDelete ? (
+                                                                    <>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                setEditingGame(game);
+                                                                                setBuilderForceCopy(false);
+                                                                                setBuilderOpen(true);
+                                                                            }}
+                                                                            className="inline-flex items-center justify-center gap-1 rounded-full bg-white/75 border border-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-white transition cursor-pointer"
+                                                                        >
+                                                                            <Pencil className="h-3 w-3" />
+                                                                            Edit
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                handleDeleteGame(game)
+                                                                            }
+                                                                            className="flex h-7 w-7 items-center justify-center rounded-full bg-white/75 text-rose-500 hover:bg-rose-50 transition cursor-pointer"
+                                                                            title="Delete game"
+                                                                        >
+                                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                                        </button>
+                                                                    </>
+                                                                ) : (
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => {
                                                                             setEditingGame(game);
+                                                                            setBuilderForceCopy(true);
                                                                             setBuilderOpen(true);
                                                                         }}
                                                                         className="inline-flex items-center justify-center gap-1 rounded-full bg-white/75 border border-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-white transition cursor-pointer"
                                                                     >
-                                                                        <Pencil className="h-3 w-3" />
-                                                                        Edit
+                                                                        <Copy className="h-3 w-3" />
+                                                                        Use &amp; Customize
                                                                     </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() =>
-                                                                            handleDeleteGame(game)
-                                                                        }
-                                                                        className="flex h-7 w-7 items-center justify-center rounded-full bg-white/75 text-rose-500 hover:bg-rose-50 transition cursor-pointer"
-                                                                        title="Delete game"
-                                                                    >
-                                                                        <Trash2 className="h-3.5 w-3.5" />
-                                                                    </button>
-                                                                </div>
+                                                                )}
                                                             </div>
                                                         </div>
-                                                    </motion.div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
-                                </section>
-                            </div>
+                                                    </div>
+                                                </motion.div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </section>
                         )}
                     </>
                 )}
@@ -846,14 +847,20 @@ export function GamesHubClient({
                 <GameBuilderModal
                     initialGame={editingGame}
                     defaultType={filterType === "all" ? "balloon_pop" : filterType}
+                    forceCopy={builderForceCopy}
                     onClose={() => {
                         setBuilderOpen(false);
                         setEditingGame(null);
+                        setBuilderForceCopy(false);
                     }}
                     onSaved={async (savedGame, launchImmediately) => {
                         setBuilderOpen(false);
                         setEditingGame(null);
+                        setBuilderForceCopy(false);
                         await refreshAll();
+                        if (canManage) {
+                            setActiveTab("mine");
+                        }
                         if (launchImmediately) {
                             setInlinePlay({ game: savedGame, liveMode: true });
                         }
