@@ -299,29 +299,31 @@ export function GamesHubClient({
                                     </span>
                                 </button>
 
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab("community")}
-                                    className={`w-full flex items-center justify-between gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
-                                        activeTab === "community"
-                                            ? "bg-white text-zinc-900 shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)]"
-                                            : "text-zinc-600 hover:bg-white/45 hover:text-zinc-900"
-                                    }`}
-                                >
-                                    <span className="flex items-center gap-3 min-w-0">
-                                        <Users
-                                            className={`h-4 w-4 shrink-0 ${
-                                                activeTab === "community"
-                                                    ? "text-[#f27449]"
-                                                    : "text-zinc-500"
-                                            }`}
-                                        />
-                                        <span className="truncate">Teacher Created</span>
-                                    </span>
-                                    <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-zinc-600 shrink-0">
-                                        {allTeacherCreatedGames.length}
-                                    </span>
-                                </button>
+                                {viewer.isAdmin && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveTab("community")}
+                                        className={`w-full flex items-center justify-between gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                                            activeTab === "community"
+                                                ? "bg-white text-zinc-900 shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)]"
+                                                : "text-zinc-600 hover:bg-white/45 hover:text-zinc-900"
+                                        }`}
+                                    >
+                                        <span className="flex items-center gap-3 min-w-0">
+                                            <Users
+                                                className={`h-4 w-4 shrink-0 ${
+                                                    activeTab === "community"
+                                                        ? "text-[#f27449]"
+                                                        : "text-zinc-500"
+                                                }`}
+                                            />
+                                            <span className="truncate">Teacher Created</span>
+                                        </span>
+                                        <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-zinc-600 shrink-0">
+                                            {allTeacherCreatedGames.length}
+                                        </span>
+                                    </button>
+                                )}
 
                                 <p className="px-3 pt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
                                     Preview
