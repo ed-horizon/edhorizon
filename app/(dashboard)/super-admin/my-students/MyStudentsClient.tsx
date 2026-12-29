@@ -189,7 +189,7 @@ export default function PrivateStudentsDashboardClient({
             setPaymentFormData({
                 studentId: "", amount: "", month: new Date().getMonth() + 1,
                 year: new Date().getFullYear(), method: 'bank_transfer', transactionId: "",
-                subjectName: "Hindi", receiptDate: ""
+                subjectName: "", receiptDate: ""
             });
             await loadData();
         } else {

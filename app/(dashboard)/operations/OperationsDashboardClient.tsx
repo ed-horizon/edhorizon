@@ -11,7 +11,7 @@ import {
     Activity, Video, Users, AlertCircle, CheckCircle, 
     Clock, MessageSquare, ClipboardList, HelpCircle, Share2, Plus, LogOut, Check, CreditCard, Loader2, Key, CalendarRange
 } from "lucide-react";
-import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts, formatDateTimeInZone, getIstDateTimeParts } from "@/lib/utils";
+import { cn, formatTime12Hour, ensureAbsoluteUrl, computeStudentFeeAlerts, formatDateTimeInZone, getIstDateTimeParts, parseStudentIdAndMobile, getStudentEnrolledSubjects } from "@/lib/utils";
 import { parseReceiptDateYearMonth } from "@/lib/payment-date";
 import { isInEscalatedMissedAttendanceWindow, isUnfinalizedLiveClassStatus } from "@/lib/attendance-alerts";
 import { toast } from "sonner";
@@ -89,8 +89,9 @@ export default function OperationsDashboardClient({
     const [manualYear, setManualYear] = useState(initialIstPayment.year);
     const [manualMethod, setManualMethod] = useState<'bank_transfer' | 'cash' | 'other'>('bank_transfer');
     const [manualTxnId, setManualTxnId] = useState("");
-    const [manualSubjectName, setManualSubjectName] = useState("Hindi");
+    const [manualSubjectName, setManualSubjectName] = useState("");
     const [manualReceiptDate, setManualReceiptDate] = useState(initialIstPayment.dateKey);
+    const [manualNotes, setManualNotes] = useState("");
     const [isSavingManualPayment, setIsSavingManualPayment] = useState(false);
 
     const handleManualReceiptDateChange = (dateStr: string) => {
@@ -454,9 +455,12 @@ export default function OperationsDashboardClient({
         setManualStudentId(studentId);
         const selectedStudent = students.find(s => s.id === studentId);
         if (selectedStudent) {
-            const details = selectedStudent.details;
-            if (details?.monthly_fee) {
-                setManualAmount(String(details.monthly_fee));
+            const enrolled = getStudentEnrolledSubjects(selectedStudent);
+            if (enrolled.length > 0) {
+                setManualSubjectName(enrolled[0].name);
+                setManualAmount(String(enrolled[0].fee || selectedStudent.details?.monthly_fee || 4500));
+            } else if (selectedStudent.details?.monthly_fee) {
+                setManualAmount(String(selectedStudent.details.monthly_fee));
             } else {
                 setManualAmount("4500");
             }
@@ -479,7 +483,8 @@ export default function OperationsDashboardClient({
                 method: manualMethod,
                 transactionId: manualTxnId,
                 subjectName: manualSubjectName || undefined,
-                receiptDate: manualReceiptDate || undefined
+                receiptDate: manualReceiptDate || undefined,
+                notes: manualNotes || undefined
             });
             if (res.success) {
                 const newPaymentId = res.payment?.id;
@@ -513,7 +518,8 @@ export default function OperationsDashboardClient({
                 setManualStudentId("");
                 setManualAmount("");
                 setManualTxnId("");
-                setManualSubjectName("Hindi");
+                setManualSubjectName("");
+                setManualNotes("");
                 setManualReceiptDate(resetIstPayment.dateKey);
                 setManualMonth(resetIstPayment.month);
                 setManualYear(resetIstPayment.year);
@@ -555,7 +561,7 @@ export default function OperationsDashboardClient({
     const feeReminderAlerts = students
         .map(student => ({
             student,
-            alertingSubjects: computeStudentFeeAlerts(student, completedPayments, dismissedAlerts)
+            alertingSubjects: computeStudentFeeAlerts(student, completedPayments, dismissedAlerts, undefined, pendingPayments)
         }))
         .filter(item => item.alertingSubjects.length > 0);
 
@@ -766,26 +772,24 @@ export default function OperationsDashboardClient({
                                                 <div className="space-y-2">
                                                     {feeReminderAlerts.map(({ student, alertingSubjects }) => {
                                                         const isLimitReached = alertingSubjects.some(s => s.isLimitReached);
-                                                        const studentPayments = completedPayments.filter(p => p.student_id === student.id);
-                                                        const lastPayment = studentPayments.length > 0
-                                                            ? [...studentPayments].sort((a, b) => {
-                                                                const dateA = a.receipt_date || a.created_at;
-                                                                const dateB = b.receipt_date || b.created_at;
-                                                                return new Date(dateB).getTime() - new Date(dateA).getTime();
-                                                            })[0]
-                                                            : null;
+                                                        const registerId = parseStudentIdAndMobile(student.custom_student_id).studentId.trim();
+                                                        const primarySub = alertingSubjects[0];
+                                                        const hasPendingReceipt = alertingSubjects.some(s => (s.pendingPaymentCount || 0) > 0);
 
-                                                        let lastPaidText = "No previous payment record";
-                                                        if (lastPayment) {
+                                                        let lastPaidText = "No previous payment record for this subject";
+                                                        if (primarySub?.lastPaymentDate) {
                                                             try {
-                                                                const formattedDate = formatDateTimeInZone(lastPayment.receipt_date || lastPayment.created_at, "MMM dd, yyyy");
-                                                                lastPaidText = `Last Paid: ${formattedDate} (₹${lastPayment.amount} for ${lastPayment.billing_month}/${lastPayment.billing_year})`;
-                                                            } catch (e) {
-                                                                lastPaidText = `Last Paid: ₹${lastPayment.amount} (${lastPayment.billing_month}/${lastPayment.billing_year})`;
+                                                                const formattedDate = formatDateTimeInZone(primarySub.lastPaymentDate, "MMM dd, yyyy");
+                                                                const receiptBit = primarySub.lastPaymentReceiptNumber ? ` • ${primarySub.lastPaymentReceiptNumber}` : "";
+                                                                const amtBit = primarySub.lastPaymentAmount !== null && primarySub.lastPaymentAmount !== undefined ? `₹${primarySub.lastPaymentAmount}` : "";
+                                                                const cycleBit = primarySub.lastPaymentBillingMonth && primarySub.lastPaymentBillingYear
+                                                                    ? ` for ${primarySub.lastPaymentBillingMonth}/${primarySub.lastPaymentBillingYear}`
+                                                                    : "";
+                                                                lastPaidText = `Last Paid: ${formattedDate}${amtBit || receiptBit || cycleBit ? ` (${amtBit}${cycleBit}${receiptBit})` : ""}`;
+                                                            } catch {
+                                                                lastPaidText = `Last Paid: ${primarySub.lastPaymentDate}`;
                                                             }
                                                         }
-
-                                                        const primarySub = alertingSubjects[0];
 
                                                         return (
                                                             <div key={student.id} className={cn("p-3 border rounded-xl text-xs flex justify-between items-center gap-4",
@@ -794,13 +798,26 @@ export default function OperationsDashboardClient({
                                                                     : "bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/30"
                                                             )}>
                                                                 <div>
-                                                                    <p className={cn("font-bold", isLimitReached ? "text-rose-950 dark:text-rose-200" : "text-amber-950 dark:text-amber-200")}>
-                                                                        {student.full_name}
-                                                                    </p>
+                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                        <p className={cn("font-bold", isLimitReached ? "text-rose-950 dark:text-rose-200" : "text-amber-950 dark:text-amber-200")}>
+                                                                            {student.full_name}
+                                                                        </p>
+                                                                        {registerId && (
+                                                                            <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-background/70 border border-border/40 text-muted-foreground">
+                                                                                {registerId}
+                                                                            </span>
+                                                                        )}
+                                                                        {hasPendingReceipt && (
+                                                                            <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                                                                                UPI Pending Approval
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
                                                                     <div className="mt-1 space-y-0.5">
                                                                         {alertingSubjects.map((sub, idx) => (
                                                                             <p key={idx} className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">
                                                                                 {sub.name}: {sub.completed} / {sub.limit} classes completed
+                                                                                {sub.anchorDate ? ` since ${formatDateTimeInZone(sub.anchorDate, "MMM dd, yyyy")}` : ""}
                                                                             </p>
                                                                         ))}
                                                                     </div>
@@ -808,10 +825,14 @@ export default function OperationsDashboardClient({
                                                                         {lastPaidText}
                                                                     </p>
                                                                     <p className="text-[10px] text-muted-foreground mt-1">
-                                                                        {isLimitReached ? "Completed all classes. Needs tuition renewal." : "Only 1 class remaining. Needs renewal reminder."}
+                                                                        {hasPendingReceipt
+                                                                            ? "A student-uploaded payment is waiting in Pending UPI Approvals."
+                                                                            : isLimitReached
+                                                                            ? "Completed all classes in current cycle. Needs tuition renewal."
+                                                                            : "Only 1 class remaining in current cycle. Needs renewal reminder."}
                                                                     </p>
                                                                 </div>
-                                                                <div className="flex items-center gap-2">
+                                                                <div className="flex items-center gap-2 shrink-0">
                                                                     <Button
                                                                         size="sm"
                                                                         variant="ghost"
@@ -829,7 +850,12 @@ export default function OperationsDashboardClient({
                                                                         onClick={() => {
                                                                             setManualStudentId(student.id);
                                                                             setManualAmount(String(primarySub?.subFee || student.monthly_fee || 4500));
-                                                                            setManualSubjectName(primarySub?.name || "Maths");
+                                                                            setManualSubjectName(primarySub?.name || "");
+                                                                            setManualNotes(
+                                                                                primarySub
+                                                                                    ? `Renewal fee for ${primarySub.name} (${primarySub.completed}/${primarySub.limit} classes)`
+                                                                                    : ""
+                                                                            );
                                                                             setShowManualPayment(true);
                                                                         }}
                                                                         className="h-7 text-[9px] font-bold uppercase tracking-wider bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-3"
@@ -1602,7 +1628,7 @@ export default function OperationsDashboardClient({
                             size="icon" 
                             variant="ghost" 
                             className="absolute right-4 top-4 text-muted-foreground rounded-full"
-                            onClick={() => { setShowManualPayment(false); setManualStudentId(""); setManualAmount(""); setManualTxnId(""); }}
+                            onClick={() => { setShowManualPayment(false); setManualStudentId(""); setManualAmount(""); setManualTxnId(""); setManualSubjectName(""); setManualNotes(""); }}
                         >
                             <X className="h-5 w-5" />
                         </Button>
@@ -1623,11 +1649,14 @@ export default function OperationsDashboardClient({
                                         <SelectValue placeholder="Select student profile..." />
                                     </SelectTrigger>
                                     <SelectContent className="rounded-xl border border-border/40">
-                                        {students.map(s => (
-                                            <SelectItem key={s.id} value={s.id} className="rounded-lg">
-                                                {s.full_name} ({s.email})
-                                            </SelectItem>
-                                        ))}
+                                        {students.map(s => {
+                                            const regId = parseStudentIdAndMobile(s.custom_student_id).studentId.trim();
+                                            return (
+                                                <SelectItem key={s.id} value={s.id} className="rounded-lg">
+                                                    {s.full_name} {regId ? `(${regId})` : `(${s.email})`}
+                                                </SelectItem>
+                                            );
+                                        })}
                                     </SelectContent>
                                 </Select>
                             </div>
@@ -1704,38 +1733,74 @@ export default function OperationsDashboardClient({
                                 </Select>
                             </div>
 
-                            {/* Subject Select */}
+                            {/* Subject Select (dynamically populated from selected student's enrolled subjects) */}
+                            {(() => {
+                                const selectedStu = students.find(s => s.id === manualStudentId);
+                                const enrolledSubjects = selectedStu ? getStudentEnrolledSubjects(selectedStu) : [];
+                                const combinedLabel = enrolledSubjects.length > 1
+                                    ? enrolledSubjects.map(sub => sub.name).join(", ")
+                                    : "";
+                                const presetOptions = [
+                                    ...enrolledSubjects.map(sub => ({ value: sub.name, label: `${sub.name} (₹${sub.fee})`, fee: sub.fee })),
+                                    ...(combinedLabel ? [{
+                                        value: combinedLabel,
+                                        label: `All Subjects: ${combinedLabel} (₹${enrolledSubjects.reduce((sum, sub) => sum + sub.fee, 0)})`,
+                                        fee: enrolledSubjects.reduce((sum, sub) => sum + sub.fee, 0)
+                                    }] : []),
+                                    ...["Hindi", "English", "Maths", "Science", "Tamil", "Kannada", "AI / Coding"]
+                                        .filter(name => !enrolledSubjects.some(sub => sub.name.toLowerCase() === name.toLowerCase()))
+                                        .map(name => ({ value: name, label: name, fee: null as number | null })),
+                                ];
+                                const isPreset = presetOptions.some(opt => opt.value === manualSubjectName);
+
+                                return (
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="manual-subject">Subject *</Label>
+                                        <select 
+                                            id="manual-subject"
+                                            value={isPreset ? manualSubjectName : "Other"}
+                                            onChange={(e) => {
+                                                const val = e.target.value;
+                                                if (val === "Other") {
+                                                    setManualSubjectName("");
+                                                } else {
+                                                    setManualSubjectName(val);
+                                                    const matched = presetOptions.find(opt => opt.value === val);
+                                                    if (matched?.fee) {
+                                                        setManualAmount(String(matched.fee));
+                                                    }
+                                                }
+                                            }}
+                                            className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background font-medium"
+                                        >
+                                            {presetOptions.map(opt => (
+                                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                            ))}
+                                            <option value="Other">Other / Custom...</option>
+                                        </select>
+                                        {!isPreset && (
+                                            <Input 
+                                                required
+                                                placeholder="Enter custom subject..."
+                                                value={manualSubjectName}
+                                                onChange={(e) => setManualSubjectName(e.target.value)}
+                                                className="rounded-xl h-10 text-xs mt-1.5"
+                                            />
+                                        )}
+                                    </div>
+                                );
+                            })()}
+
+                            {/* Receipt Notes */}
                             <div className="space-y-1.5">
-                                <Label htmlFor="manual-subject">Subject *</Label>
-                                <select 
-                                    id="manual-subject"
-                                    value={manualSubjectName === "Hindi" || manualSubjectName === "English" || manualSubjectName === "Math" || manualSubjectName === "Science" || manualSubjectName === "AI / Coding" ? manualSubjectName : "Other"}
-                                    onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (val !== "Other") {
-                                            setManualSubjectName(val);
-                                        } else {
-                                            setManualSubjectName("");
-                                        }
-                                    }}
-                                    className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background font-medium"
-                                >
-                                    <option value="Hindi">Hindi</option>
-                                    <option value="English">English</option>
-                                    <option value="Math">Math</option>
-                                    <option value="Science">Science</option>
-                                    <option value="AI / Coding">AI / Coding</option>
-                                    <option value="Other">Other / Custom...</option>
-                                </select>
-                                {!(manualSubjectName === "Hindi" || manualSubjectName === "English" || manualSubjectName === "Math" || manualSubjectName === "Science" || manualSubjectName === "AI / Coding") && (
-                                    <Input 
-                                        required
-                                        placeholder="Enter custom subject..."
-                                        value={manualSubjectName}
-                                        onChange={(e) => setManualSubjectName(e.target.value)}
-                                        className="rounded-xl h-10 text-xs mt-1.5"
-                                    />
-                                )}
+                                <Label htmlFor="manual-notes">Receipt Notes (Optional)</Label>
+                                <Input 
+                                    id="manual-notes"
+                                    value={manualNotes}
+                                    onChange={(e) => setManualNotes(e.target.value)}
+                                    placeholder="e.g. Renewal for Dec–Jan cycle"
+                                    className="rounded-xl h-10 text-xs"
+                                />
                             </div>
 
                             {/* Transaction ID / Bank Reference */}
@@ -1756,7 +1821,7 @@ export default function OperationsDashboardClient({
                                     type="button"
                                     variant="ghost"
                                     className="rounded-xl font-bold uppercase tracking-wider"
-                                    onClick={() => { setShowManualPayment(false); setManualStudentId(""); setManualAmount(""); setManualTxnId(""); }}
+                                    onClick={() => { setShowManualPayment(false); setManualStudentId(""); setManualAmount(""); setManualTxnId(""); setManualSubjectName(""); setManualNotes(""); }}
                                     disabled={isSavingManualPayment}
                                 >
                                     Cancel

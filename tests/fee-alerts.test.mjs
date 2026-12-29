@@ -1,22 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeStudentFeeAlerts } from '../lib/utils.ts';
+import { computeStudentFeeAlerts, doesPaymentMatchSubject, getStudentEnrolledSubjects } from '../lib/utils.ts';
 
-function makeClasses(count, subject, startDate, scheduleId) {
+function makeClasses(count, subject, startDate, scheduleId, stepDays = 2) {
     const start = new Date(`${startDate}T10:00:00+05:30`);
     return Array.from({ length: count }, (_, idx) => {
-        const d = new Date(start.getTime() + idx * 2 * 24 * 60 * 60 * 1000);
+        const d = new Date(start.getTime() + idx * stepDays * 24 * 60 * 60 * 1000);
         return {
             status: 'completed',
             verification_status: 'verified',
             title: subject,
             schedule_id: scheduleId,
-            scheduled_at: d.toISOString()
+            scheduled_at: d.toISOString(),
         };
     });
 }
 
-test('Fee Alerts: alerts when current monthly schedule reaches 12/12 even if previous month had fewer classes', () => {
+test('Fee Alerts: alerts when current cycle reaches 12/12 even if previous cycle had fewer classes', () => {
     const octClasses = makeClasses(10, 'Maths', '2026-10-02', 'sch_oct');
     const novClasses = makeClasses(12, 'Maths', '2026-11-02', 'sch_nov');
 
@@ -27,12 +27,12 @@ test('Fee Alerts: alerts when current monthly schedule reaches 12/12 even if pre
         active_schedule: { id: 'sch_nov', title: 'Maths', start_date: '2026-11-01', end_date: '2026-11-30' },
         active_schedules: [{ id: 'sch_nov', title: 'Maths', start_date: '2026-11-01', end_date: '2026-11-30' }],
         classes: [...octClasses, ...novClasses],
-        details: { subject_name_1: 'Maths', classes_per_month: 12, monthly_fee: 4500 }
+        details: { subject_name_1: 'Maths', classes_per_month: 12, monthly_fee: 4500 },
     };
 
     const payments = [
         { student_id: 'stu_1', billing_month: 10, billing_year: 2026, receipt_date: '2026-10-01', created_at: '2026-10-01T08:00:00Z', subject_name: 'Maths' },
-        { student_id: 'stu_1', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Maths' }
+        { student_id: 'stu_1', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Maths' },
     ];
 
     const alerts = computeStudentFeeAlerts(student, payments, [], new Date('2026-12-01T10:00:00+05:30'));
@@ -40,106 +40,187 @@ test('Fee Alerts: alerts when current monthly schedule reaches 12/12 even if pre
     assert.equal(alerts[0].completed, 12);
     assert.equal(alerts[0].limit, 12);
     assert.equal(alerts[0].isLimitReached, true);
+    assert.equal(alerts[0].anchorDate, '2026-11-01');
 });
 
-test('Fee Alerts: clears alert once renewal payment is recorded after reaching threshold', () => {
-    const novClasses = makeClasses(12, 'Maths', '2026-11-02', 'sch_nov');
+test('Fee Alerts: clears alert once renewal payment is recorded before (limit - 1)th class (AADITH ARUN / ABHIGNA cases)', () => {
+    const decClasses = makeClasses(12, 'Tamil', '2026-12-02', 'sch_old');
     const student = {
-        id: 'stu_2',
-        monthly_fee: 4500,
+        id: 'stu_aadith',
+        monthly_fee: 2500,
         classes_per_month: 12,
-        active_schedule: { id: 'sch_nov', title: 'Maths', start_date: '2026-11-01', end_date: '2026-11-30' },
-        active_schedules: [{ id: 'sch_nov', title: 'Maths', start_date: '2026-11-01', end_date: '2026-11-30' }],
-        classes: novClasses,
-        details: { subject_name_1: 'Maths', classes_per_month: 12, monthly_fee: 4500 }
+        active_schedule: { id: 'sch_new', title: 'Tamil', start_date: '2026-12-30', end_date: '2027-01-28' },
+        active_schedules: [{ id: 'sch_new', title: 'Tamil', start_date: '2026-12-30', end_date: '2027-01-28' }],
+        classes: decClasses,
+        details: { subject_name_1: 'Tamil', classes_per_month: 12, monthly_fee: 2500 },
     };
 
-    // Paid at start of Nov -> should still alert at 12/12
+    // Only initial Dec 2 payment -> alerts at 12/12
     const initialPayments = [
-        { student_id: 'stu_2', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Maths' }
+        { student_id: 'stu_aadith', billing_month: 12, billing_year: 2026, receipt_date: '2026-12-02', created_at: '2026-12-02T08:00:00Z', subject_name: 'Tamil' },
     ];
-    assert.equal(computeStudentFeeAlerts(student, initialPayments, [], new Date('2026-11-28T10:00:00+05:30')).length, 1);
+    assert.equal(computeStudentFeeAlerts(student, initialPayments, [], new Date('2026-12-29T10:00:00+05:30')).length, 1);
 
-    // Renewal recorded on Nov 25 (even if billing_month left as 11 in modal) -> alert clears
+    // Renewal recorded on Dec 23 (same billing month 12/2026, before the 11th class) -> alert clears immediately
     const renewedPayments = [
         ...initialPayments,
-        { student_id: 'stu_2', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-25', created_at: '2026-11-25T08:00:00Z', subject_name: 'Maths' }
+        { student_id: 'stu_aadith', billing_month: 12, billing_year: 2026, receipt_date: '2026-12-23', created_at: '2026-12-23T08:00:00Z', subject_name: 'Tamil ' },
     ];
-    assert.equal(computeStudentFeeAlerts(student, renewedPayments, [], new Date('2026-11-28T10:00:00+05:30')).length, 0);
+    assert.equal(computeStudentFeeAlerts(student, renewedPayments, [], new Date('2026-12-29T10:00:00+05:30')).length, 0);
 });
 
-test('Fee Alerts: catches unrenewed previous-month completion on the 1st of a new month when no active schedule exists', () => {
-    const novClasses = makeClasses(8, 'Science', '2026-11-03', null);
+test('Fee Alerts: catches overdue students whose classes span past schedule end_date or across multiple months (DEEPAK / SENDHAN / DHIYA cases)', () => {
+    const classes = [
+        ...makeClasses(10, 'Hindi', '2026-11-30', 'sch_deepak', 2),
+        ...makeClasses(1, 'Hindi', '2026-12-28', null, 1),
+    ];
     const student = {
-        id: 'stu_3',
-        monthly_fee: 3500,
-        classes_per_month: 8,
-        active_schedule: null,
-        active_schedules: [],
-        classes: novClasses,
-        details: { subject_name_1: 'Science', classes_per_month: 8, monthly_fee: 3500 }
+        id: 'stu_deepak',
+        monthly_fee: 2500,
+        classes_per_month: 12,
+        active_schedule: { id: 'sch_deepak', title: 'Hindi', start_date: '2026-11-27', end_date: '2026-12-27' },
+        active_schedules: [{ id: 'sch_deepak', title: 'Hindi', start_date: '2026-11-27', end_date: '2026-12-27' }],
+        classes,
+        details: { subject_name_1: 'Hindi', classes_per_month: 12, monthly_fee: 2500 },
     };
 
     const payments = [
-        { student_id: 'stu_3', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Science' }
+        { student_id: 'stu_deepak', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-27', created_at: '2026-11-27T08:00:00Z', subject_name: 'Hindi' },
     ];
 
-    const alerts = computeStudentFeeAlerts(student, payments, [], new Date('2026-12-01T10:00:00+05:30'));
+    const alerts = computeStudentFeeAlerts(student, payments, [], new Date('2026-12-29T10:00:00+05:30'));
     assert.equal(alerts.length, 1);
-    assert.equal(alerts[0].completed, 8);
-    assert.equal(alerts[0].isLimitReached, true);
+    assert.equal(alerts[0].completed, 11);
+    assert.equal(alerts[0].limit, 12);
+    assert.equal(alerts[0].isNearLimit, true);
 });
 
-test('Fee Alerts: isolates subjects cleanly for multi-subject enrollments', () => {
+test('Fee Alerts: unpaid student below limit (4/20) does NOT falsely alert as Completed all classes', () => {
+    const earlyClasses = makeClasses(4, 'Maths Science English Hindi Social Science', '2026-12-22', 'sch_aradhya', 1);
+    const student = {
+        id: 'stu_aradhya',
+        monthly_fee: 8500,
+        classes_per_month: 20,
+        classes: earlyClasses,
+        details: { subject_name_1: 'Maths Science English Hindi Social Science', classes_per_month: 20, monthly_fee: 8500 },
+    };
+
+    assert.equal(computeStudentFeeAlerts(student, [], [], new Date('2026-12-29T10:00:00+05:30')).length, 0);
+
+    // Once reaching 19/20 (near limit) -> alerts as Near Limit
+    const nearClasses = makeClasses(19, 'Maths Science English Hindi Social Science', '2026-12-01', 'sch_aradhya', 1);
+    const nearAlerts = computeStudentFeeAlerts({ ...student, classes: nearClasses }, [], [], new Date('2026-12-29T10:00:00+05:30'));
+    assert.equal(nearAlerts.length, 1);
+    assert.equal(nearAlerts[0].isNearLimit, true);
+
+    // Once reaching 20/20 -> alerts as Limit Reached unless dismissed
+    const fullClasses = makeClasses(20, 'Maths Science English Hindi Social Science', '2026-12-01', 'sch_aradhya', 1);
+    const fullAlerts = computeStudentFeeAlerts({ ...student, classes: fullClasses }, [], [], new Date('2026-12-29T10:00:00+05:30'));
+    assert.equal(fullAlerts.length, 1);
+    assert.equal(fullAlerts[0].isLimitReached, true);
+    assert.equal(computeStudentFeeAlerts({ ...student, classes: fullClasses }, [], [fullAlerts[0].cycleKey], new Date('2026-12-29T10:00:00+05:30')).length, 0);
+});
+
+test('Fee Alerts: single-subject student does not count classes explicitly titled for a different subject (AARADHYA KATTARI)', () => {
+    const classes = [
+        ...makeClasses(6, 'Tamil', '2026-11-16', 'sch_tamil', 3),
+        ...makeClasses(10, 'Mathematics', '2026-11-02', 'sch_other', 2),
+    ];
+    const student = {
+        id: 'stu_kattari',
+        monthly_fee: 2500,
+        classes_per_month: 12,
+        active_schedule: { id: 'sch_tamil', title: 'Tamil', start_date: '2026-11-16', end_date: '2026-12-16' },
+        active_schedules: [{ id: 'sch_tamil', title: 'Tamil', start_date: '2026-11-16', end_date: '2026-12-16' }],
+        classes,
+        details: { subject_name_1: 'Tamil', classes_per_month: 12, monthly_fee: 2500 },
+    };
+
+    const payments = [
+        { student_id: 'stu_kattari', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-16', created_at: '2026-11-16T08:00:00Z', subject_name: 'Tamil' },
+    ];
+
+    assert.equal(computeStudentFeeAlerts(student, payments, [], new Date('2026-12-29T10:00:00+05:30')).length, 0);
+});
+
+test('Fee Alerts: isolates multi-subject students and supports combined multi-subject receipts', () => {
     const mathsClasses = makeClasses(4, 'Maths', '2026-11-02', 'sch_m');
-    const scienceClasses = makeClasses(2, 'Science', '2026-11-03', 'sch_s');
+    const hindiClasses = makeClasses(8, 'Hindi', '2026-11-02', 'sch_h');
 
     const student = {
-        id: 'stu_4',
-        monthly_fee: 3500,
+        id: 'stu_multi',
+        monthly_fee: 1600,
         classes_per_month: 4,
         active_schedules: [
-            { id: 'sch_m', title: 'Maths', start_date: '2026-11-01', end_date: '2026-11-30' },
-            { id: 'sch_s', title: 'Science', start_date: '2026-11-01', end_date: '2026-11-30' }
+            { id: 'sch_m', title: 'Mathematics', start_date: '2026-11-01', end_date: '2026-11-30' },
+            { id: 'sch_h', title: 'Hindi', start_date: '2026-11-01', end_date: '2026-11-30' },
         ],
-        classes: [...mathsClasses, ...scienceClasses],
+        classes: [...mathsClasses, ...hindiClasses],
         details: {
             subject_name_1: 'Maths',
             classes_per_month: 4,
-            monthly_fee: 3500,
-            subject_name_2: 'Science',
-            classes_per_month_2: 4,
-            monthly_fee_2: 3500
-        }
+            monthly_fee: 1600,
+            subject_name_2: 'Hindi',
+            classes_per_month_2: 8,
+            monthly_fee_2: 3000,
+        },
     };
 
-    const payments = [
-        { student_id: 'stu_4', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Maths' },
-        { student_id: 'stu_4', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Science' }
-    ];
+    const enrolled = getStudentEnrolledSubjects(student);
+    assert.equal(enrolled.length, 2);
 
-    const alerts = computeStudentFeeAlerts(student, payments, [], new Date('2026-11-28T10:00:00+05:30'));
+    // Combined receipt recorded on Nov 25 clears both Maths and Hindi
+    const combinedPayment = {
+        student_id: 'stu_multi',
+        billing_month: 11,
+        billing_year: 2026,
+        receipt_date: '2026-11-25',
+        created_at: '2026-11-25T08:00:00Z',
+        subject_name: 'Maths, Hindi',
+    };
+    assert.equal(doesPaymentMatchSubject(combinedPayment, 'Maths', 2), true);
+    assert.equal(doesPaymentMatchSubject(combinedPayment, 'Hindi', 2), true);
+    assert.equal(doesPaymentMatchSubject(combinedPayment, 'Kannada', 2), false);
+
+    assert.equal(computeStudentFeeAlerts(student, [combinedPayment], [], new Date('2026-12-01T10:00:00+05:30')).length, 0);
+
+    // Individual payment on Nov 1 for Maths only leaves Hindi alerting
+    const separateInitial = [
+        { student_id: 'stu_multi', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Maths' },
+        { student_id: 'stu_multi', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-25', created_at: '2026-11-25T08:00:00Z', subject_name: 'Maths' },
+        { student_id: 'stu_multi', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Hindi' },
+    ];
+    const alerts = computeStudentFeeAlerts(student, separateInitial, [], new Date('2026-12-01T10:00:00+05:30'));
     assert.equal(alerts.length, 1);
-    assert.equal(alerts[0].name, 'Maths');
-    assert.equal(alerts[0].completed, 4);
+    assert.equal(alerts[0].name, 'Hindi');
+    assert.equal(alerts[0].completed, 8);
 });
 
-test('Fee Alerts: unpaid student with >= 1 completed class triggers limit-reached alert unless dismissed', () => {
-    const classes = makeClasses(1, 'Maths', '2026-11-10', null);
+test('Fee Alerts: groups consecutive prepaid receipts with zero classes between them and surfaces pending UPI count', () => {
+    const classes = makeClasses(12, 'Kannada', '2026-12-02', 'sch_kan', 2);
     const student = {
-        id: 'stu_5',
-        monthly_fee: 4500,
+        id: 'stu_prepaid',
+        monthly_fee: 3000,
         classes_per_month: 12,
         classes,
-        details: { subject_name_1: 'Maths', classes_per_month: 12, monthly_fee: 4500 }
+        details: { subject_name_1: 'Kannada', classes_per_month: 12, monthly_fee: 3000 },
     };
 
-    const alerts = computeStudentFeeAlerts(student, [], [], new Date('2026-11-15T10:00:00+05:30'));
-    assert.equal(alerts.length, 1);
-    assert.equal(alerts[0].isLimitReached, true);
+    // Two payments on Dec 1 & Dec 1 with 0 classes between them => 24-class prepaid block
+    const prepaid = [
+        { student_id: 'stu_prepaid', billing_month: 12, billing_year: 2026, receipt_date: '2026-12-01', created_at: '2026-12-01T08:00:00Z', subject_name: 'Kannada' },
+        { student_id: 'stu_prepaid', billing_month: 12, billing_year: 2026, receipt_date: '2026-12-01', created_at: '2026-12-01T09:00:00Z', subject_name: 'Kannada' },
+    ];
+    assert.equal(computeStudentFeeAlerts(student, prepaid, [], new Date('2026-12-29T10:00:00+05:30')).length, 0);
 
-    const afterDismiss = computeStudentFeeAlerts(student, [], [alerts[0].cycleKey], new Date('2026-11-15T10:00:00+05:30'));
-    assert.equal(afterDismiss.length, 0);
+    // Single completed payment + pending UPI submission surfaces pendingPaymentCount = 1
+    const singlePaid = [prepaid[0]];
+    const pending = [
+        { student_id: 'stu_prepaid', billing_month: 12, billing_year: 2026, receipt_date: '2026-12-28', created_at: '2026-12-28T08:00:00Z', subject_name: 'Kannada', status: 'pending' },
+    ];
+    const alerts = computeStudentFeeAlerts(student, singlePaid, [], new Date('2026-12-29T10:00:00+05:30'), pending);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].pendingPaymentCount, 1);
 });
 
 test('Fee Alerts: still alerts for unrenewed previous month when a new empty next-month schedule was created early', () => {
@@ -151,11 +232,11 @@ test('Fee Alerts: still alerts for unrenewed previous month when a new empty nex
         active_schedule: { id: 'sch_dec', title: 'Maths', start_date: '2026-12-01', end_date: '2026-12-31' },
         active_schedules: [{ id: 'sch_dec', title: 'Maths', start_date: '2026-12-01', end_date: '2026-12-31' }],
         classes: novClasses,
-        details: { subject_name_1: 'Maths', classes_per_month: 12, monthly_fee: 4500 }
+        details: { subject_name_1: 'Maths', classes_per_month: 12, monthly_fee: 4500 },
     };
 
     const payments = [
-        { student_id: 'stu_6', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Maths' }
+        { student_id: 'stu_6', billing_month: 11, billing_year: 2026, receipt_date: '2026-11-01', created_at: '2026-11-01T08:00:00Z', subject_name: 'Maths' },
     ];
 
     const alerts = computeStudentFeeAlerts(student, payments, [], new Date('2026-12-01T10:00:00+05:30'));
@@ -163,4 +244,3 @@ test('Fee Alerts: still alerts for unrenewed previous month when a new empty nex
     assert.equal(alerts[0].completed, 12);
     assert.equal(alerts[0].isLimitReached, true);
 });
-

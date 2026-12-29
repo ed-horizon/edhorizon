@@ -429,7 +429,9 @@ export function StudentDashboardClient({
                     month: billingMonth,
                     year: billingYear,
                     method: 'razorpay',
-                    transactionId: razorpayPaymentId
+                    transactionId: razorpayPaymentId,
+                    subjectName: activeSubjects.map(s => s.name).join(", "),
+                    receiptDate: getIstDateTimeParts().dateKey
                 });
                 if (res.success) {
                     toast.success("Payment completed! Receipt generated and scheduling limits updated.");
@@ -509,7 +511,9 @@ export function StudentDashboardClient({
                 month: billingMonth,
                 year: billingYear,
                 method: 'upi_qr',
-                transactionId: 'Screenshot Shared'
+                transactionId: 'Screenshot Shared',
+                subjectName: activeSubjects.map(s => s.name).join(", "),
+                receiptDate: getIstDateTimeParts().dateKey
             });
             if (res.success) {
                 toast.success("UPI Payment log created! Please share the screenshot on WhatsApp.");
