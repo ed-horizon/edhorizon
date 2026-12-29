@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { getPendingPayments, processPaymentApproval, recordManualPayment, getAllPayments, deletePaymentRecord } from "@/app/(dashboard)/payments/actions";
 import { getStudentsWithClasses } from "@/app/(dashboard)/attendance/actions";
 import { toast } from "sonner";
-import { cn, formatDateTimeInZone, getIstDateTimeParts, getLocalDateKey } from "@/lib/utils";
+import { cn, formatDateTimeInZone, getIstDateTimeParts, getLocalDateKey, parseStudentIdAndMobile, getStudentEnrolledSubjects } from "@/lib/utils";
 import { getPaymentEffectiveDate, parseReceiptDateYearMonth } from "@/lib/payment-date";
 
 export interface FeeLedgerInitialData {
@@ -45,8 +45,9 @@ export default function FeeLedgerClient({
     const [manualYear, setManualYear] = useState(initialIst.year);
     const [manualMethod, setManualMethod] = useState<'bank_transfer' | 'cash' | 'other'>('bank_transfer');
     const [manualTxnId, setManualTxnId] = useState("");
-    const [manualSubjectName, setManualSubjectName] = useState("Hindi");
+    const [manualSubjectName, setManualSubjectName] = useState("");
     const [manualReceiptDate, setManualReceiptDate] = useState(initialIst.dateKey);
+    const [manualNotes, setManualNotes] = useState("");
     const [isSavingManualPayment, setIsSavingManualPayment] = useState(false);
 
     const handleManualReceiptDateChange = (dateStr: string) => {
@@ -156,11 +157,12 @@ export default function FeeLedgerClient({
         setManualStudentId(studentId);
         const selectedStudent = students.find(s => s.id === studentId);
         if (selectedStudent) {
-            const details = Array.isArray(selectedStudent.student_details)
-                ? selectedStudent.student_details[0]
-                : selectedStudent.student_details;
-            if (details?.monthly_fee) {
-                setManualAmount(String(details.monthly_fee));
+            const enrolled = getStudentEnrolledSubjects(selectedStudent);
+            if (enrolled.length > 0) {
+                setManualSubjectName(enrolled[0].name);
+                setManualAmount(String(enrolled[0].fee || selectedStudent.details?.monthly_fee || 4500));
+            } else if (selectedStudent.details?.monthly_fee) {
+                setManualAmount(String(selectedStudent.details.monthly_fee));
             } else {
                 setManualAmount("4500");
             }
@@ -183,7 +185,8 @@ export default function FeeLedgerClient({
                 method: manualMethod,
                 transactionId: manualTxnId,
                 subjectName: manualSubjectName || undefined,
-                receiptDate: manualReceiptDate || undefined
+                receiptDate: manualReceiptDate || undefined,
+                notes: manualNotes || undefined
             });
             if (res.success) {
                 const newPaymentId = res.payment?.id;
@@ -217,7 +220,8 @@ export default function FeeLedgerClient({
                 setManualStudentId("");
                 setManualAmount("");
                 setManualTxnId("");
-                setManualSubjectName("Hindi");
+                setManualSubjectName("");
+                setManualNotes("");
                 setManualReceiptDate(resetIst.dateKey);
                 setManualMonth(resetIst.month);
                 setManualYear(resetIst.year);
@@ -371,14 +375,21 @@ export default function FeeLedgerClient({
                                     const filteredPayments = allPayments.filter((p) => {
                                         const effectiveDate = getPaymentEffectiveDate(p);
                                         const effectiveDisplay = effectiveDate ? formatDateTimeInZone(effectiveDate, 'MMM dd, yyyy') : '';
+                                        const details = Array.isArray(p.student?.student_details) ? p.student?.student_details[0] : p.student?.student_details;
+                                        const registerId = p.student_register_id || parseStudentIdAndMobile(details?.custom_student_id).studentId.trim();
+                                        const q = searchQuery.toLowerCase();
                                         const matchesSearch = searchQuery.trim() === "" || (
-                                            (p.student?.full_name?.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                                            (p.student?.email?.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                                            (p.transaction_id?.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                                            (p.receipt_number?.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                                            (p.payment_method?.toLowerCase().includes(searchQuery.toLowerCase())) ||
+                                            (p.student_name?.toLowerCase().includes(q)) ||
+                                            (p.student?.full_name?.toLowerCase().includes(q)) ||
+                                            (registerId.toLowerCase().includes(q)) ||
+                                            (p.student?.email?.toLowerCase().includes(q)) ||
+                                            (p.subject_name?.toLowerCase().includes(q)) ||
+                                            (p.notes?.toLowerCase().includes(q)) ||
+                                            (p.transaction_id?.toLowerCase().includes(q)) ||
+                                            (p.receipt_number?.toLowerCase().includes(q)) ||
+                                            (p.payment_method?.toLowerCase().includes(q)) ||
                                             (effectiveDate.includes(searchQuery)) ||
-                                            (effectiveDisplay.toLowerCase().includes(searchQuery.toLowerCase())) ||
+                                            (effectiveDisplay.toLowerCase().includes(q)) ||
                                             (`${p.billing_month}/${p.billing_year}`.includes(searchQuery))
                                         );
 
@@ -436,13 +447,26 @@ export default function FeeLedgerClient({
                                                 </div>
                                             ) : (
                                                 <div className="space-y-3">
-                                                    {filteredPayments.map((p) => (
+                                                    {filteredPayments.map((p) => {
+                                                        const pDetails = Array.isArray(p.student?.student_details) ? p.student?.student_details[0] : p.student?.student_details;
+                                                        const pRegisterId = p.student_register_id || parseStudentIdAndMobile(pDetails?.custom_student_id).studentId.trim();
+                                                        return (
                                             <div key={p.id} className="p-4 border border-border/60 rounded-2xl bg-card text-xs flex items-center justify-between gap-4 hover:border-indigo-500/20 transition-colors">
                                                 <div className="min-w-0 flex-1 space-y-1">
                                                     <div className="flex items-center gap-2 flex-wrap">
                                                         <span className="font-bold text-foreground">
-                                                            {p.student?.full_name || 'Student'}
+                                                            {p.student_name || p.student?.full_name || 'Student'}
                                                         </span>
+                                                        {pRegisterId && (
+                                                            <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                                                                {pRegisterId}
+                                                            </span>
+                                                        )}
+                                                        {p.subject_name && (
+                                                            <Badge variant="outline" className="text-[8px] font-bold uppercase px-1.5 py-0 border-indigo-500/30 text-indigo-700 dark:text-indigo-300 rounded-full">
+                                                                {p.subject_name}
+                                                            </Badge>
+                                                        )}
                                                         <Badge className={cn("text-[8px] font-black uppercase px-2 py-0.5 border-none rounded-full",
                                                             p.status === 'completed' 
                                                                 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-400"
@@ -456,6 +480,11 @@ export default function FeeLedgerClient({
                                                     <p className="text-[10px] text-muted-foreground font-semibold">
                                                         Date: {formatDateTimeInZone(getPaymentEffectiveDate(p), 'MMM dd, yyyy')} • Cycle: {p.billing_month}/{p.billing_year} • {p.payment_method === 'razorpay' ? 'Razorpay' : p.payment_method === 'upi_qr' ? 'UPI QR' : p.payment_method.replace('_', ' ').toUpperCase()}
                                                     </p>
+                                                    {p.notes && (
+                                                        <p className="text-[10px] text-muted-foreground/80 italic">
+                                                            Note: {p.notes}
+                                                        </p>
+                                                    )}
                                                     {p.receipt_number && (
                                                         <p className="text-[9px] text-indigo-600 dark:text-indigo-400 font-mono font-bold">
                                                             Receipt: {p.receipt_number}
@@ -485,7 +514,8 @@ export default function FeeLedgerClient({
                                                     </div>
                                                 </div>
                                             </div>
-                                                    ))}
+                                                        );
+                                                    })}
                                                 </div>
                                             )}
                                         </>
@@ -529,11 +559,14 @@ export default function FeeLedgerClient({
                                         <SelectValue placeholder="Select student profile..." />
                                     </SelectTrigger>
                                     <SelectContent className="rounded-xl border border-border/40">
-                                        {students.map(s => (
-                                            <SelectItem key={s.id} value={s.id} className="rounded-lg">
-                                                {s.full_name || s.email}
-                                            </SelectItem>
-                                        ))}
+                                        {students.map(s => {
+                                            const regId = parseStudentIdAndMobile(s.custom_student_id).studentId.trim();
+                                            return (
+                                                <SelectItem key={s.id} value={s.id} className="rounded-lg">
+                                                    {s.full_name || s.email} {regId ? `(${regId})` : ""}
+                                                </SelectItem>
+                                            );
+                                        })}
                                     </SelectContent>
                                 </Select>
                             </div>
@@ -605,38 +638,73 @@ export default function FeeLedgerClient({
                                 </Select>
                             </div>
 
-                            {/* Subject Select */}
+                            {/* Subject Select (dynamically populated from selected student's enrolled subjects) */}
+                            {(() => {
+                                const selectedStu = students.find(s => s.id === manualStudentId);
+                                const enrolledSubjects = selectedStu ? getStudentEnrolledSubjects(selectedStu) : [];
+                                const combinedLabel = enrolledSubjects.length > 1
+                                    ? enrolledSubjects.map(sub => sub.name).join(", ")
+                                    : "";
+                                const presetOptions = [
+                                    ...enrolledSubjects.map(sub => ({ value: sub.name, label: `${sub.name} (₹${sub.fee})`, fee: sub.fee })),
+                                    ...(combinedLabel ? [{
+                                        value: combinedLabel,
+                                        label: `All Subjects: ${combinedLabel} (₹${enrolledSubjects.reduce((sum, sub) => sum + sub.fee, 0)})`,
+                                        fee: enrolledSubjects.reduce((sum, sub) => sum + sub.fee, 0)
+                                    }] : []),
+                                    ...["Hindi", "English", "Maths", "Science", "Tamil", "Kannada", "AI / Coding"]
+                                        .filter(name => !enrolledSubjects.some(sub => sub.name.toLowerCase() === name.toLowerCase()))
+                                        .map(name => ({ value: name, label: name, fee: null as number | null })),
+                                ];
+                                const isPreset = presetOptions.some(opt => opt.value === manualSubjectName);
+
+                                return (
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="manual-subject">Subject *</Label>
+                                        <select 
+                                            id="manual-subject"
+                                            value={isPreset ? manualSubjectName : "Other"}
+                                            onChange={(e) => {
+                                                const val = e.target.value;
+                                                if (val === "Other") {
+                                                    setManualSubjectName("");
+                                                } else {
+                                                    setManualSubjectName(val);
+                                                    const matched = presetOptions.find(opt => opt.value === val);
+                                                    if (matched?.fee) {
+                                                        setManualAmount(String(matched.fee));
+                                                    }
+                                                }
+                                            }}
+                                            className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background font-medium"
+                                        >
+                                            {presetOptions.map(opt => (
+                                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                            ))}
+                                            <option value="Other">Other / Custom...</option>
+                                        </select>
+                                        {!isPreset && (
+                                            <Input 
+                                                required
+                                                placeholder="Enter custom subject..."
+                                                value={manualSubjectName}
+                                                onChange={(e) => setManualSubjectName(e.target.value)}
+                                                className="rounded-xl h-10 text-xs mt-1.5"
+                                            />
+                                        )}
+                                    </div>
+                                );
+                            })()}
+
                             <div className="space-y-1.5">
-                                <Label htmlFor="manual-subject">Subject *</Label>
-                                <select 
-                                    id="manual-subject"
-                                    value={manualSubjectName === "Hindi" || manualSubjectName === "English" || manualSubjectName === "Math" || manualSubjectName === "Science" || manualSubjectName === "AI / Coding" ? manualSubjectName : "Other"}
-                                    onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (val !== "Other") {
-                                            setManualSubjectName(val);
-                                        } else {
-                                            setManualSubjectName("");
-                                        }
-                                    }}
-                                    className="rounded-xl h-10 border border-muted/50 focus-visible:ring-indigo-500 text-xs px-3 w-full bg-background font-medium"
-                                >
-                                    <option value="Hindi">Hindi</option>
-                                    <option value="English">English</option>
-                                    <option value="Math">Math</option>
-                                    <option value="Science">Science</option>
-                                    <option value="AI / Coding">AI / Coding</option>
-                                    <option value="Other">Other / Custom...</option>
-                                </select>
-                                {!(manualSubjectName === "Hindi" || manualSubjectName === "English" || manualSubjectName === "Math" || manualSubjectName === "Science" || manualSubjectName === "AI / Coding") && (
-                                    <Input 
-                                        required
-                                        placeholder="Enter custom subject..."
-                                        value={manualSubjectName}
-                                        onChange={(e) => setManualSubjectName(e.target.value)}
-                                        className="rounded-xl h-10 text-xs mt-1.5"
-                                    />
-                                )}
+                                <Label htmlFor="manual-notes">Receipt Notes (Optional)</Label>
+                                <Input 
+                                    id="manual-notes"
+                                    value={manualNotes}
+                                    onChange={(e) => setManualNotes(e.target.value)}
+                                    placeholder="e.g. Renewal for Dec–Jan cycle"
+                                    className="rounded-xl h-10 text-xs"
+                                />
                             </div>
 
                             <div className="space-y-1.5">

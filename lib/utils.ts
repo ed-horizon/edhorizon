@@ -438,11 +438,14 @@ export interface FeeAlertScheduleRecord {
 
 export interface FeeAlertPaymentRecord {
     student_id: string;
+    amount?: number | string | null;
     billing_month?: number | null;
     billing_year?: number | null;
     receipt_date?: string | null;
     created_at: string;
     subject_name?: string | null;
+    receipt_number?: string | null;
+    status?: string | null;
 }
 
 export interface FeeAlertStudentInput {
@@ -481,55 +484,50 @@ export interface AlertingSubjectSummary {
     paymentsCount: number;
     cycleKey: string;
     subFee: number;
+    anchorDate?: string | null;
+    lastPaymentDate?: string | null;
+    lastPaymentAmount?: number | null;
+    lastPaymentBillingMonth?: number | null;
+    lastPaymentBillingYear?: number | null;
+    lastPaymentReceiptNumber?: string | null;
+    lastPaymentSubject?: string | null;
+    pendingPaymentCount?: number;
 }
 
-function getPreviousMonthYear(year: number, month: number): { year: number; month: number } {
-    return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
+const KNOWN_SUBJECT_PATTERNS: RegExp[] = [
+    /\b(math|maths|mathematics|algebra|geometry|arithmetic)\b/i,
+    /\b(science|physics|chemistry|biology|evs)\b/i,
+    /\b(hindi)\b/i,
+    /\b(english)\b/i,
+    /\b(tamil)\b/i,
+    /\b(kannada)\b/i,
+    /\b(telugu)\b/i,
+    /\b(malayalam)\b/i,
+    /\b(sanskrit)\b/i,
+    /\b(french|german|spanish)\b/i,
+    /\b(social|history|geography|civics)\b/i,
+    /\b(coding|python|scratch|java|ai)\b/i,
+    /\b(abacus|guitar|piano|music)\b/i,
+];
+
+function isKnownDifferentSubject(classTitle: string, subjectName: string): boolean {
+    if (!classTitle || isSubjectMatch(classTitle, subjectName)) return false;
+    return KNOWN_SUBJECT_PATTERNS.some((re) => re.test(classTitle) && !re.test(subjectName));
 }
 
-function hasRenewalPaymentForCycle(
-    subjectPayments: FeeAlertPaymentRecord[],
-    thresholdDateStr: string,
-    cycleEndYear: number,
-    cycleEndMonth: number
-): boolean {
-    return subjectPayments.some(p => {
-        const pDateStr = p.receipt_date
-            ? String(p.receipt_date).slice(0, 10)
-            : getLocalDateKey(p.created_at);
-
-        if (thresholdDateStr && pDateStr && pDateStr >= thresholdDateStr) {
-            return true;
-        }
-
-        const pYear = Number(p.billing_year);
-        const pMonth = Number(p.billing_month);
-        if (pYear && pMonth && cycleEndYear && cycleEndMonth) {
-            if (pYear > cycleEndYear || (pYear === cycleEndYear && pMonth > cycleEndMonth)) {
-                return true;
-            }
-        }
-        return false;
-    });
-}
-
-/**
- * Evaluate per-subject fee renewal alerts for a student based on the active
- * schedule/monthly cycle rather than all-time cumulative class vs payment counts.
- */
-export function computeStudentFeeAlerts(
-    student: FeeAlertStudentInput,
-    completedPayments: FeeAlertPaymentRecord[],
-    dismissedAlerts: string[],
-    referenceDate: Date = new Date()
-): AlertingSubjectSummary[] {
+export function getStudentEnrolledSubjects(student: {
+    monthly_fee?: number | null;
+    classes_per_month?: number | null;
+    details?: FeeAlertStudentInput["details"];
+}): FeeAlertSubjectConfig[] {
     const activeSubjects: FeeAlertSubjectConfig[] = [];
     const details = student.details;
     if (details) {
+        const primaryName = (details.subject_name_1 || "Maths").trim() || "Maths";
         activeSubjects.push({
-            name: details.subject_name_1 || "Maths",
+            name: primaryName,
             classesPerMonth: Number(details.classes_per_month) || 12,
-            fee: Number(details.monthly_fee) || Number(student.monthly_fee) || 4500
+            fee: Number(details.monthly_fee) || Number(student.monthly_fee) || 4500,
         });
         const extraSlots: [string | null | undefined, number | null | undefined, number | null | undefined][] = [
             [details.subject_name_2, details.classes_per_month_2, details.monthly_fee_2],
@@ -538,11 +536,12 @@ export function computeStudentFeeAlerts(
             [details.subject_name_5, details.classes_per_month_5, details.monthly_fee_5],
         ];
         for (const [name, classesPerMo, fee] of extraSlots) {
-            if (name && Number(classesPerMo) > 0) {
+            const cleanName = (name || "").trim();
+            if (cleanName && Number(classesPerMo) > 0) {
                 activeSubjects.push({
-                    name,
+                    name: cleanName,
                     classesPerMonth: Number(classesPerMo),
-                    fee: Number(fee) || 0
+                    fee: Number(fee) || 0,
                 });
             }
         }
@@ -550,161 +549,192 @@ export function computeStudentFeeAlerts(
         activeSubjects.push({
             name: "Maths",
             classesPerMonth: Number(student.classes_per_month) || 12,
-            fee: Number(student.monthly_fee) || 4500
+            fee: Number(student.monthly_fee) || 4500,
         });
     }
+    return activeSubjects;
+}
 
-    const studentPayments = completedPayments.filter(p => p.student_id === student.id);
+export function doesPaymentMatchSubject(
+    payment: Pick<FeeAlertPaymentRecord, "subject_name">,
+    subjectName: string,
+    activeSubjectsCount: number
+): boolean {
+    const raw = (payment.subject_name || "").trim();
+    if (!raw) return true;
+
+    const lower = raw.toLowerCase();
+    if (lower === "all" || lower === "all subjects" || lower.includes("all subjects")) {
+        return true;
+    }
+
+    if (isSubjectMatch(raw, subjectName)) {
+        return true;
+    }
+
+    const tokens = raw.split(/[,&/+;]+/).map((t) => t.trim()).filter(Boolean);
+    if (tokens.some((token) => isSubjectMatch(token, subjectName))) {
+        return true;
+    }
+
+    // Legacy fallback: single-subject students whose older receipt was saved under a wrong default subject
+    return activeSubjectsCount === 1;
+}
+
+function getPaymentEffectiveDateKey(payment: FeeAlertPaymentRecord): string {
+    return payment.receipt_date
+        ? String(payment.receipt_date).slice(0, 10)
+        : getLocalDateKey(payment.created_at);
+}
+
+/**
+ * Evaluate per-subject fee renewal alerts using a payment-anchored cycle ledger:
+ * completed, non-rejected classes for a subject are counted strictly from the
+ * effective date of the latest completed payment (or start of a consecutive
+ * prepaid block with zero classes between receipts).
+ */
+export function computeStudentFeeAlerts(
+    student: FeeAlertStudentInput,
+    completedPayments: FeeAlertPaymentRecord[],
+    dismissedAlerts: string[],
+    _referenceDate: Date = new Date(),
+    pendingPayments: FeeAlertPaymentRecord[] = []
+): AlertingSubjectSummary[] {
+    void _referenceDate;
+    const activeSubjects = getStudentEnrolledSubjects(student);
+    const studentPayments = completedPayments.filter((p) => p.student_id === student.id);
+    const studentPendingPayments = pendingPayments.filter((p) => p.student_id === student.id);
     const studentClasses = student.classes || [];
-
-    const todayKey = getLocalDateKey(referenceDate);
-    const [refYearStr, refMonthStr] = todayKey.split('-');
-    const refYear = Number(refYearStr) || referenceDate.getFullYear();
-    const refMonth = Number(refMonthStr) || (referenceDate.getMonth() + 1);
-    const currMonthPrefix = `${refYear}-${String(refMonth).padStart(2, '0')}`;
-    const prev = getPreviousMonthYear(refYear, refMonth);
-    const prevMonthPrefix = `${prev.year}-${String(prev.month).padStart(2, '0')}`;
 
     const alertingSubjects: AlertingSubjectSummary[] = [];
 
     for (const sub of activeSubjects) {
         if (sub.classesPerMonth <= 0) continue;
 
-        const matchingSchedule = (student.active_schedules || []).find(sch =>
+        const matchingSchedule = (student.active_schedules || []).find((sch) =>
             isSubjectMatch(sch.title || sch.subject || "", sub.name)
         ) || (activeSubjects.length === 1 ? student.active_schedule || null : null);
 
         const completedClassesForSub = studentClasses
-            .filter(c => {
-                if (c.status !== 'completed' || c.verification_status === 'rejected') return false;
+            .filter((c) => {
+                if (c.status !== "completed" || c.verification_status === "rejected") return false;
                 if (isSubjectMatch(c.title || "", sub.name)) return true;
                 if (c.schedule_id && matchingSchedule && c.schedule_id === matchingSchedule.id) {
                     const isOtherSub = activeSubjects.some(
-                        o => o.name !== sub.name && isSubjectMatch(c.title || "", o.name)
+                        (o) => o.name !== sub.name && isSubjectMatch(c.title || "", o.name)
                     );
                     return !isOtherSub;
                 }
-                return activeSubjects.length === 1;
+                return activeSubjects.length === 1 && !isKnownDifferentSubject(c.title || "", sub.name);
             })
             .sort((a, b) => getEpochMs(a.scheduled_at) - getEpochMs(b.scheduled_at));
 
-        const subjectPayments = studentPayments.filter(p => {
-            if (!p.subject_name) return true;
-            return isSubjectMatch(p.subject_name, sub.name) || activeSubjects.length === 1;
-        });
+        const subjectPayments = studentPayments
+            .filter((p) => doesPaymentMatchSubject(p, sub.name, activeSubjects.length))
+            .sort((a, b) => {
+                const dateCmp = getPaymentEffectiveDateKey(a).localeCompare(getPaymentEffectiveDateKey(b));
+                if (dateCmp !== 0) return dateCmp;
+                return getEpochMs(a.created_at) - getEpochMs(b.created_at);
+            });
+
+        const pendingForSub = studentPendingPayments.filter((p) =>
+            doesPaymentMatchSubject(p, sub.name, activeSubjects.length)
+        );
 
         const paymentsCount = subjectPayments.length;
         const totalPaidClasses = paymentsCount * sub.classesPerMonth;
 
-        // Safeguard for unpaid students: alert as soon as >= 1 completed class is logged
+        // No completed payment yet: alert only when approaching or reaching the class limit
+        // (avoids falsely labeling early classes like 1/12 or 4/20 as "Completed all classes").
         if (paymentsCount === 0) {
-            if (completedClassesForSub.length >= 1) {
-                const cycleKey = `${student.id}-${sub.name}-${matchingSchedule?.id || 'no-schedule'}-0`;
-                if (dismissedAlerts.includes(cycleKey)) continue;
+            const count = completedClassesForSub.length;
+            const threshold = Math.max(1, sub.classesPerMonth - 1);
+            if (count < threshold) continue;
 
-                const countInWindow = matchingSchedule?.start_date && matchingSchedule?.end_date
-                    ? completedClassesForSub.filter(c => {
-                        const d = getLocalDateKey(c.scheduled_at);
-                        return d >= matchingSchedule.start_date! && d <= matchingSchedule.end_date!;
-                    }).length
-                    : completedClassesForSub.length;
+            const cycleKey = `${student.id}-${sub.name}-unpaid-${sub.classesPerMonth}`;
+            if (dismissedAlerts.includes(cycleKey)) continue;
 
-                alertingSubjects.push({
-                    name: sub.name,
-                    completed: Math.max(1, countInWindow || completedClassesForSub.length),
-                    limit: sub.classesPerMonth,
-                    isLimitReached: true,
-                    isNearLimit: false,
-                    totalPaidClasses: 0,
-                    paymentsCount: 0,
-                    cycleKey,
-                    subFee: sub.fee
-                });
-            }
-            continue;
-        }
-
-        // Build candidate cycle windows (active schedule first, then current month / previous month for ad-hoc or unrenewed rollover)
-        const candidateCycles: {
-            classes: FeeAlertClassRecord[];
-            endYear: number;
-            endMonth: number;
-            windowKey: string;
-        }[] = [];
-
-        let scheduleStartDate = "";
-        let scheduleEndDate = "";
-        if (matchingSchedule?.start_date && matchingSchedule?.end_date) {
-            const startStr = matchingSchedule.start_date;
-            const endStr = matchingSchedule.end_date;
-            scheduleStartDate = startStr;
-            scheduleEndDate = endStr;
-            const [endY, endM] = endStr.split('-').map(Number);
-            candidateCycles.push({
-                classes: completedClassesForSub.filter(c => {
-                    const d = getLocalDateKey(c.scheduled_at);
-                    return d >= startStr && d <= endStr;
-                }),
-                endYear: endY || refYear,
-                endMonth: endM || refMonth,
-                windowKey: matchingSchedule.id || `${startStr}_${endStr}`
-            });
-        }
-
-        const outsideScheduleMonthFilter = (c: FeeAlertClassRecord, prefix: string) => {
-            const d = getLocalDateKey(c.scheduled_at);
-            if (!d.startsWith(prefix)) return false;
-            if (scheduleStartDate && scheduleEndDate) {
-                return !(d >= scheduleStartDate && d <= scheduleEndDate);
-            }
-            return true;
-        };
-
-        candidateCycles.push({
-            classes: completedClassesForSub.filter(c => outsideScheduleMonthFilter(c, currMonthPrefix)),
-            endYear: refYear,
-            endMonth: refMonth,
-            windowKey: currMonthPrefix
-        });
-
-        candidateCycles.push({
-            classes: completedClassesForSub.filter(c => outsideScheduleMonthFilter(c, prevMonthPrefix)),
-            endYear: prev.year,
-            endMonth: prev.month,
-            windowKey: prevMonthPrefix
-        });
-
-        for (const cycle of candidateCycles) {
-            const cycleCompleted = cycle.classes.length;
-            if (cycleCompleted < sub.classesPerMonth - 1) continue;
-
-            const thresholdIdx = Math.max(0, sub.classesPerMonth - 2);
-            const thresholdClass = cycle.classes[thresholdIdx];
-            const thresholdDateStr = thresholdClass ? getLocalDateKey(thresholdClass.scheduled_at) : "";
-
-            if (hasRenewalPaymentForCycle(subjectPayments, thresholdDateStr, cycle.endYear, cycle.endMonth)) {
-                continue;
-            }
-
-            const cycleKey = `${student.id}-${sub.name}-${cycle.windowKey}-${paymentsCount}`;
-            if (dismissedAlerts.includes(cycleKey)) {
-                break;
-            }
-
-            const isLimitReached = cycleCompleted >= sub.classesPerMonth;
+            const isLimitReached = count >= sub.classesPerMonth;
             alertingSubjects.push({
                 name: sub.name,
-                completed: cycleCompleted,
+                completed: count,
                 limit: sub.classesPerMonth,
                 isLimitReached,
                 isNearLimit: !isLimitReached,
-                totalPaidClasses,
-                paymentsCount,
+                totalPaidClasses: 0,
+                paymentsCount: 0,
                 cycleKey,
-                subFee: sub.fee
+                subFee: sub.fee,
+                anchorDate: null,
+                lastPaymentDate: null,
+                lastPaymentAmount: null,
+                lastPaymentBillingMonth: null,
+                lastPaymentBillingYear: null,
+                lastPaymentReceiptNumber: null,
+                lastPaymentSubject: null,
+                pendingPaymentCount: pendingForSub.length,
             });
-            break;
+            continue;
         }
+
+        // Group consecutive tail payments with zero completed classes between them
+        // (within 45 days) as a single prepaid multi-cycle block.
+        let tailIdx = subjectPayments.length - 1;
+        const latestPayment = subjectPayments[tailIdx];
+        let anchorDate = getPaymentEffectiveDateKey(latestPayment);
+        let prepaidCycles = 1;
+
+        while (tailIdx > 0) {
+            const prevPayment = subjectPayments[tailIdx - 1];
+            const prevDate = getPaymentEffectiveDateKey(prevPayment);
+            if (!prevDate || !anchorDate) break;
+
+            const classesBetween = completedClassesForSub.filter((c) => {
+                const classKey = getLocalDateKey(c.scheduled_at);
+                return classKey >= prevDate && classKey < anchorDate;
+            }).length;
+
+            const diffDays = (Date.parse(`${anchorDate}T00:00:00Z`) - Date.parse(`${prevDate}T00:00:00Z`)) / (24 * 60 * 60 * 1000);
+            if (classesBetween === 0 && diffDays >= 0 && diffDays <= 45) {
+                prepaidCycles += 1;
+                anchorDate = prevDate;
+                tailIdx -= 1;
+            } else {
+                break;
+            }
+        }
+
+        const cycleLimit = prepaidCycles * sub.classesPerMonth;
+        const completedSinceAnchor = anchorDate
+            ? completedClassesForSub.filter((c) => getLocalDateKey(c.scheduled_at) >= anchorDate).length
+            : completedClassesForSub.length;
+
+        const alertThreshold = Math.max(1, cycleLimit - 1);
+        if (completedSinceAnchor < alertThreshold) continue;
+
+        const cycleKey = `${student.id}-${sub.name}-${anchorDate || "no-date"}-${paymentsCount}`;
+        if (dismissedAlerts.includes(cycleKey)) continue;
+
+        const isLimitReached = completedSinceAnchor >= cycleLimit;
+        alertingSubjects.push({
+            name: sub.name,
+            completed: completedSinceAnchor,
+            limit: cycleLimit,
+            isLimitReached,
+            isNearLimit: !isLimitReached,
+            totalPaidClasses,
+            paymentsCount,
+            cycleKey,
+            subFee: sub.fee,
+            anchorDate: anchorDate || null,
+            lastPaymentDate: getPaymentEffectiveDateKey(latestPayment) || null,
+            lastPaymentAmount: latestPayment.amount !== undefined && latestPayment.amount !== null ? Number(latestPayment.amount) : null,
+            lastPaymentBillingMonth: latestPayment.billing_month ?? null,
+            lastPaymentBillingYear: latestPayment.billing_year ?? null,
+            lastPaymentReceiptNumber: latestPayment.receipt_number ?? null,
+            lastPaymentSubject: latestPayment.subject_name ?? null,
+            pendingPaymentCount: pendingForSub.length,
+        });
     }
 
     return alertingSubjects;

@@ -3,8 +3,47 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getIstDateTimeParts } from "@/lib/utils";
+import { getIstDateTimeParts, getLocalDateKey, parseStudentIdAndMobile } from "@/lib/utils";
 import { parseReceiptDateYearMonth, resolveManualPaymentPeriod } from "@/lib/payment-date";
+
+async function fetchStudentPaymentSnapshot(studentId: string) {
+    const adminClient = createAdminClient();
+    const [{ data: profile }, { data: details }] = await Promise.all([
+        adminClient.from('profiles').select('id, full_name').eq('id', studentId).maybeSingle(),
+        adminClient.from('student_details').select(`
+            custom_student_id,
+            subject_name_1, classes_per_month,
+            subject_name_2, classes_per_month_2,
+            subject_name_3, classes_per_month_3,
+            subject_name_4, classes_per_month_4,
+            subject_name_5, classes_per_month_5
+        `).eq('id', studentId).maybeSingle(),
+    ]);
+
+    if (!profile) return null;
+
+    const registerId = parseStudentIdAndMobile(details?.custom_student_id).studentId.trim() || null;
+    const subjects: string[] = [];
+    const primary = (details?.subject_name_1 || "").trim();
+    if (primary) subjects.push(primary);
+    const extras: [string | null | undefined, number | null | undefined][] = [
+        [details?.subject_name_2, details?.classes_per_month_2],
+        [details?.subject_name_3, details?.classes_per_month_3],
+        [details?.subject_name_4, details?.classes_per_month_4],
+        [details?.subject_name_5, details?.classes_per_month_5],
+    ];
+    for (const [name, classesPerMo] of extras) {
+        const clean = (name || "").trim();
+        if (clean && Number(classesPerMo) > 0) subjects.push(clean);
+    }
+
+    return {
+        studentName: profile.full_name?.trim() || null,
+        studentRegisterId: registerId,
+        defaultSubject: subjects[0] || "Maths",
+        combinedSubjects: subjects.length > 0 ? subjects.join(", ") : null,
+    };
+}
 
 type TeacherRelation = {
     staff_details?: { status?: string } | Array<{ status?: string }>;
@@ -90,6 +129,9 @@ export async function createPaymentRecord(payload: {
     year: number;
     method: 'razorpay' | 'upi_qr';
     transactionId?: string;
+    subjectName?: string;
+    notes?: string;
+    receiptDate?: string;
 }) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -97,6 +139,19 @@ export async function createPaymentRecord(payload: {
 
     const isCompleted = payload.method === 'razorpay';
     const status = isCompleted ? 'completed' : 'pending';
+    const istToday = getIstDateTimeParts();
+    const { billingMonth, billingYear, receiptDate } = resolveManualPaymentPeriod(
+        payload.receiptDate || istToday.dateKey,
+        payload.month,
+        payload.year,
+        istToday
+    );
+
+    const snapshot = await fetchStudentPaymentSnapshot(user.id);
+    const resolvedSubject = payload.subjectName?.trim()
+        || snapshot?.combinedSubjects
+        || snapshot?.defaultSubject
+        || null;
     
     // Generate a unique receipt number for completed payments
     let receiptNumber = null;
@@ -109,12 +164,17 @@ export async function createPaymentRecord(payload: {
         .insert({
             student_id: user.id,
             amount: payload.amount,
-            billing_month: payload.month,
-            billing_year: payload.year,
+            billing_month: billingMonth,
+            billing_year: billingYear,
             payment_method: payload.method,
             transaction_id: payload.transactionId || null,
             status,
-            receipt_number: receiptNumber
+            receipt_number: receiptNumber,
+            subject_name: resolvedSubject,
+            receipt_date: receiptDate,
+            student_name: snapshot?.studentName || null,
+            student_register_id: snapshot?.studentRegisterId || null,
+            notes: payload.notes?.trim() || (payload.method === 'upi_qr' ? 'Student-submitted UPI receipt' : 'Online Razorpay payment'),
         })
         .select()
         .single();
@@ -180,6 +240,7 @@ export async function getPendingPayments() {
                 email,
                 student_details!student_details_id_fkey(
                     status,
+                    custom_student_id,
                     assigned_teacher:profiles!student_details_assigned_teacher_id_fkey(
                         staff_details (status)
                     ),
@@ -243,6 +304,7 @@ export async function getAllPayments() {
                 email,
                 student_details!student_details_id_fkey(
                     status,
+                    custom_student_id,
                     assigned_teacher:profiles!student_details_assigned_teacher_id_fkey(
                         staff_details (status)
                     ),
@@ -339,19 +401,44 @@ export async function processPaymentApproval(paymentId: string, status: 'complet
         return { success: false, error: "Unauthorized: Only Super Admin can approve payments for private students." };
     }
 
-    // Generate unique receipt number if approved
+    // Generate unique receipt number and backfill metadata if approved
     let receiptNumber = payment.receipt_number;
-    if (status === 'completed' && !receiptNumber) {
-        receiptNumber = await generateNextReceiptNumber();
+    const approvalUpdates: Record<string, string | number | null> = {
+        status,
+        updated_at: new Date().toISOString()
+    };
+    if (status === 'completed') {
+        if (!receiptNumber) {
+            receiptNumber = await generateNextReceiptNumber();
+        }
+        approvalUpdates.receipt_number = receiptNumber;
+
+        const snapshot = await fetchStudentPaymentSnapshot(payment.student_id);
+        if (!payment.student_name && snapshot?.studentName) {
+            approvalUpdates.student_name = snapshot.studentName;
+        }
+        if (!payment.student_register_id && snapshot?.studentRegisterId) {
+            approvalUpdates.student_register_id = snapshot.studentRegisterId;
+        }
+        if (!payment.subject_name && snapshot?.combinedSubjects) {
+            approvalUpdates.subject_name = snapshot.combinedSubjects;
+        }
+        if (!payment.receipt_date) {
+            const fallbackDateKey = payment.created_at
+                ? getLocalDateKey(payment.created_at)
+                : getIstDateTimeParts().dateKey;
+            const parsed = parseReceiptDateYearMonth(fallbackDateKey);
+            if (parsed) {
+                approvalUpdates.receipt_date = parsed.dateKey;
+                approvalUpdates.billing_month = parsed.month;
+                approvalUpdates.billing_year = parsed.year;
+            }
+        }
     }
 
     const { error: updateError } = await supabase
         .from('payments')
-        .update({
-            status,
-            receipt_number: receiptNumber,
-            updated_at: new Date().toISOString()
-        })
+        .update(approvalUpdates)
         .eq('id', paymentId);
 
     if (updateError) {
@@ -381,6 +468,7 @@ export async function recordManualPayment(payload: {
     transactionId?: string;
     subjectName?: string;
     receiptDate?: string;
+    notes?: string;
 }) {
     const { isManager } = await checkManagerRole();
     if (!isManager) {
@@ -393,6 +481,11 @@ export async function recordManualPayment(payload: {
         return { success: false, error: "Invalid receipt date format. Please select a valid calendar date." };
     }
 
+    const snapshot = await fetchStudentPaymentSnapshot(payload.studentId);
+    if (!snapshot) {
+        return { success: false, error: "Selected student profile was not found." };
+    }
+
     // Rule: Billing month & year strictly follow the receipt date's month & year whenever a receipt date is provided
     const istToday = getIstDateTimeParts();
     const { billingMonth, billingYear, receiptDate } = resolveManualPaymentPeriod(
@@ -401,6 +494,8 @@ export async function recordManualPayment(payload: {
         payload.year,
         istToday
     );
+
+    const resolvedSubject = payload.subjectName?.trim() || snapshot.defaultSubject || 'Maths';
 
     // Generate a unique receipt number
     const receiptNumber = await generateNextReceiptNumber();
@@ -413,11 +508,14 @@ export async function recordManualPayment(payload: {
             billing_month: billingMonth,
             billing_year: billingYear,
             payment_method: payload.method,
-            transaction_id: payload.transactionId || null,
+            transaction_id: payload.transactionId?.trim() || null,
             status: 'completed',
             receipt_number: receiptNumber,
-            subject_name: payload.subjectName || 'Hindi',
-            receipt_date: receiptDate
+            subject_name: resolvedSubject,
+            receipt_date: receiptDate,
+            student_name: snapshot.studentName,
+            student_register_id: snapshot.studentRegisterId,
+            notes: payload.notes?.trim() || null,
         })
         .select()
         .single();
@@ -507,7 +605,7 @@ export async function getLastCompletedPayments() {
     const fetchPage = (from: number, to: number) =>
         supabase
             .from('payments')
-            .select('student_id, amount, billing_month, billing_year, payment_method, created_at, receipt_date, subject_name')
+            .select('id, student_id, amount, billing_month, billing_year, payment_method, created_at, receipt_date, subject_name, receipt_number, student_name, student_register_id, notes, status')
             .eq('status', 'completed')
             .order('created_at', { ascending: false })
             .order('id', { ascending: false })
