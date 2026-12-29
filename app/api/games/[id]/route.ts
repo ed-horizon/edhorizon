@@ -26,16 +26,22 @@ export async function GET(
         if (!allowed) {
             return NextResponse.json({ error: "Game not assigned" }, { status: 403 });
         }
-    } else if (
-        !viewer.isAdmin &&
-        viewer.isTeacher &&
-        Array.isArray(viewer.allowedGameTypes) &&
-        !viewer.allowedGameTypes.includes(game.game_type)
-    ) {
-        return NextResponse.json(
-            { error: "This game type is not enabled for your account" },
-            { status: 403 }
-        );
+    } else if (!viewer.isAdmin && viewer.isTeacher) {
+        if (!isDefaultTemplateGame(game) && game.created_by !== viewer.id) {
+            return NextResponse.json(
+                { error: "You can only access default templates and your own created games" },
+                { status: 403 }
+            );
+        }
+        if (
+            Array.isArray(viewer.allowedGameTypes) &&
+            !viewer.allowedGameTypes.includes(game.game_type)
+        ) {
+            return NextResponse.json(
+                { error: "This game type is not enabled for your account" },
+                { status: 403 }
+            );
+        }
     }
 
     return NextResponse.json({ game });

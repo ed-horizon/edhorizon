@@ -124,7 +124,7 @@ test("Default templates are strictly identified and protected from modification/
     assert.equal(isDefaultTemplateGame(makeCustomGame()), false);
 });
 
-test("Multiple teacher accounts each see Default Games, My Creations, and Teacher Created Games separately", () => {
+test("Teachers only see Default Games and their own My Creations; Admins also see Teacher Created Games", () => {
     const teacherAGame = makeCustomGame({
         id: "55555555-5555-4555-8555-555555555555",
         title: "Teacher A Fractions",
@@ -140,7 +140,7 @@ test("Multiple teacher accounts each see Default Games, My Creations, and Teache
 
     const allGames = mergeWithDefaultTemplates([teacherAGame, teacherBGame], DEMO_STARTER_GAMES);
 
-    // Teacher A: Default Games (all), My Creations (Teacher A), Teacher Created Games (Teacher B)
+    // Teacher A: ONLY Default Games + Teacher A's own games (never Teacher B's)
     const visibleA = filterGamesForViewer(allGames, [], {
         id: "teacher-a",
         isAdmin: false,
@@ -153,12 +153,9 @@ test("Multiple teacher accounts each see Default Games, My Creations, and Teache
         sectionsA.myCreatedGames.map((g) => g.title),
         ["Teacher A Fractions"]
     );
-    assert.deepEqual(
-        sectionsA.teacherCreatedGames.map((g) => g.title),
-        ["Teacher B Grammar"]
-    );
+    assert.equal(sectionsA.teacherCreatedGames.length, 0);
 
-    // Teacher B: Default Games (all), My Creations (Teacher B), Teacher Created Games (Teacher A)
+    // Teacher B: ONLY Default Games + Teacher B's own games (never Teacher A's)
     const visibleB = filterGamesForViewer(allGames, [], {
         id: "teacher-b",
         isAdmin: false,
@@ -171,12 +168,9 @@ test("Multiple teacher accounts each see Default Games, My Creations, and Teache
         sectionsB.myCreatedGames.map((g) => g.title),
         ["Teacher B Grammar"]
     );
-    assert.deepEqual(
-        sectionsB.teacherCreatedGames.map((g) => g.title),
-        ["Teacher A Fractions"]
-    );
+    assert.equal(sectionsB.teacherCreatedGames.length, 0);
 
-    // Brand-new future Teacher C (0 custom games) still gets all Default Games + other teachers' games
+    // Brand-new future Teacher C (0 custom games) sees only Default Games
     const visibleC = filterGamesForViewer(allGames, [], {
         id: "teacher-c-new",
         isAdmin: false,
@@ -186,7 +180,19 @@ test("Multiple teacher accounts each see Default Games, My Creations, and Teache
     const sectionsC = partitionLibraryGames(visibleC, { id: "teacher-c-new", isAdmin: false });
     assert.equal(sectionsC.defaultTemplates.length, DEMO_STARTER_GAMES.length);
     assert.equal(sectionsC.myCreatedGames.length, 0);
-    assert.equal(sectionsC.teacherCreatedGames.length, 2);
+    assert.equal(sectionsC.teacherCreatedGames.length, 0);
+
+    // Admin sees Default Games + Admin's own creations + all Teacher Created Games
+    const visibleAdmin = filterGamesForViewer(allGames, [], {
+        id: "admin-1",
+        isAdmin: true,
+        isTeacher: false,
+        isStudent: false,
+    });
+    const sectionsAdmin = partitionLibraryGames(visibleAdmin, { id: "admin-1", isAdmin: true });
+    assert.equal(sectionsAdmin.defaultTemplates.length, DEMO_STARTER_GAMES.length);
+    assert.equal(sectionsAdmin.myCreatedGames.length, 0);
+    assert.equal(sectionsAdmin.teacherCreatedGames.length, 2);
 });
 
 test("Students only see games actively assigned to them", () => {
@@ -271,7 +277,7 @@ test("Granular teacher game access restricts a guitar teacher to only guitar gam
     assert.ok(musicVisible.some((g) => g.game_type === "guitar_studio"));
     assert.ok(musicVisible.some((g) => g.game_type === "piano_studio"));
 
-    // Unrestricted teacher (allowedGameTypes: null) sees all games
+    // Unrestricted teacher (allowedGameTypes: null) sees all default templates (and never other teachers' games)
     const fullVisible = filterGamesForViewer(allGames, [], {
         id: "full-teacher",
         isAdmin: false,
@@ -279,7 +285,7 @@ test("Granular teacher game access restricts a guitar teacher to only guitar gam
         isStudent: false,
         allowedGameTypes: null,
     });
-    assert.equal(fullVisible.length, allGames.length);
+    assert.equal(fullVisible.length, DEMO_STARTER_GAMES.length);
 
     // Admin always sees all games
     const adminVisible = filterGamesForViewer(allGames, [], {
