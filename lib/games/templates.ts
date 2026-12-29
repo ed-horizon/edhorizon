@@ -53,8 +53,9 @@ export function mergeWithDefaultTemplates(
 /**
  * Filters the combined game list for the current viewer:
  * - Students: only games actively assigned to them.
- * - Teachers & Admins: all default templates, their own created games, and
- *   games created by other teachers (shown in separate Game Studio tabs).
+ * - Teachers: only default templates + their own created custom games
+ *   (and further restricted to `allowedGameTypes` when configured by admin).
+ * - Admins: all default templates, their own creations, and all teacher-created games.
  */
 export function filterGamesForViewer(
     allGames: LearningGame[],
@@ -76,12 +77,23 @@ export function filterGamesForViewer(
         return allGames.filter((g) => assignedIds.has(g.id));
     }
 
-    if (!viewer.isAdmin && viewer.isTeacher && Array.isArray(viewer.allowedGameTypes)) {
-        const allowed = new Set<GameType>(viewer.allowedGameTypes);
-        return allGames.filter((g) => allowed.has(g.game_type));
+    if (viewer.isAdmin) {
+        return allGames;
     }
 
-    return allGames;
+    const allowed = Array.isArray(viewer.allowedGameTypes)
+        ? new Set<GameType>(viewer.allowedGameTypes)
+        : null;
+
+    return allGames.filter((g) => {
+        if (!isDefaultTemplateGame(g) && g.created_by !== viewer.id) {
+            return false;
+        }
+        if (allowed && !allowed.has(g.game_type)) {
+            return false;
+        }
+        return true;
+    });
 }
 
 /**
