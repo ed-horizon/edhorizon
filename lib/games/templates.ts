@@ -1,4 +1,4 @@
-import type { GameAssignment, LearningGame } from "./types";
+import type { GameAssignment, GameType, LearningGame } from "./types";
 
 export const DEFAULT_TEMPLATE_IDS = new Set<string>([
     "demo-balloon-pop-1",
@@ -64,6 +64,7 @@ export function filterGamesForViewer(
         isAdmin: boolean;
         isTeacher: boolean;
         isStudent: boolean;
+        allowedGameTypes?: GameType[] | null;
     }
 ): LearningGame[] {
     if (viewer.isStudent) {
@@ -73,6 +74,11 @@ export function filterGamesForViewer(
                 .map((a) => a.game_id)
         );
         return allGames.filter((g) => assignedIds.has(g.id));
+    }
+
+    if (!viewer.isAdmin && viewer.isTeacher && Array.isArray(viewer.allowedGameTypes)) {
+        const allowed = new Set<GameType>(viewer.allowedGameTypes);
+        return allGames.filter((g) => allowed.has(g.game_type));
     }
 
     return allGames;
