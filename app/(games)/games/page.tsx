@@ -39,6 +39,7 @@ export default async function GamesHomePage() {
                 isAdmin: viewer.isAdmin,
                 isTeacher: viewer.isTeacher,
                 isStudent: viewer.isStudent,
+                allowedGameTypes: viewer.allowedGameTypes,
             }}
             initialGames={visibleGames}
             initialAssignments={assignments}

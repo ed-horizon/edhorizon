@@ -30,6 +30,7 @@ import { isDefaultTemplateGame } from "@/lib/games/templates";
 interface GameBuilderModalProps {
     initialGame?: LearningGame | null;
     defaultType?: GameType;
+    allowedGameTypes?: GameType[] | null;
     forceCopy?: boolean;
     onClose: () => void;
     onSaved: (game: LearningGame, launchImmediately?: boolean) => void;
@@ -42,14 +43,24 @@ function cloneConfig<T>(cfg: T): T {
 export function GameBuilderModal({
     initialGame,
     defaultType = "balloon_pop",
+    allowedGameTypes = null,
     forceCopy = false,
     onClose,
     onSaved,
 }: GameBuilderModalProps) {
+    const selectableGameTypes = Array.isArray(allowedGameTypes)
+        ? GAME_TYPES_LIST.filter((item) => allowedGameTypes.includes(item.type))
+        : GAME_TYPES_LIST;
+    const effectiveDefaultType: GameType =
+        Array.isArray(allowedGameTypes) && !allowedGameTypes.includes(defaultType)
+            ? selectableGameTypes[0]?.type ?? defaultType
+            : defaultType;
     const isEditingExisting = Boolean(
         initialGame && !forceCopy && !isDefaultTemplateGame(initialGame)
     );
-    const [gameType, setGameType] = useState<GameType>(initialGame?.game_type ?? defaultType);
+    const [gameType, setGameType] = useState<GameType>(
+        initialGame?.game_type ?? effectiveDefaultType
+    );
     const [title, setTitle] = useState(
         initialGame
             ? isEditingExisting
@@ -64,7 +75,7 @@ export function GameBuilderModal({
         isEditingExisting ? Boolean(initialGame?.is_shared_template) : false
     );
     const [config, setConfig] = useState<GameConfig>(() =>
-        cloneConfig(initialGame?.config ?? STARTER_CONFIGS[defaultType])
+        cloneConfig(initialGame?.config ?? STARTER_CONFIGS[effectiveDefaultType])
     );
     const [saving, setSaving] = useState(false);
 
@@ -154,7 +165,7 @@ export function GameBuilderModal({
                                 1. Choose Game Template
                             </label>
                             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                                {GAME_TYPES_LIST.map((item) => {
+                                {selectableGameTypes.map((item) => {
                                     const active = gameType === item.type;
                                     return (
                                         <button

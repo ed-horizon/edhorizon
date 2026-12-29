@@ -226,3 +226,68 @@ test("Students only see games actively assigned to them", () => {
     });
     assert.equal(visibleStudent2.length, 0);
 });
+
+test("Granular teacher game access restricts a guitar teacher to only guitar games and a music teacher to music games", () => {
+    const guitarCustom = makeCustomGame({
+        id: "88888888-8888-4888-8888-888888888888",
+        game_type: "guitar_studio",
+        title: "Beginner Guitar Chords",
+        created_by: "guitar-teacher",
+    });
+    const mathCustom = makeCustomGame({
+        id: "99999999-9999-4999-8999-999999999999",
+        game_type: "math_balance",
+        title: "Fractions Scale",
+        created_by: "math-teacher",
+    });
+    const allGames = mergeWithDefaultTemplates([guitarCustom, mathCustom], DEMO_STARTER_GAMES);
+
+    // Guitar-only teacher sees ONLY guitar_studio games (default + custom)
+    const guitarVisible = filterGamesForViewer(allGames, [], {
+        id: "guitar-teacher",
+        isAdmin: false,
+        isTeacher: true,
+        isStudent: false,
+        allowedGameTypes: ["guitar_studio"],
+    });
+    assert.ok(guitarVisible.length >= 2);
+    assert.equal(
+        guitarVisible.every((g) => g.game_type === "guitar_studio"),
+        true
+    );
+
+    // Music teacher (guitar + piano) sees ONLY guitar_studio & piano_studio
+    const musicVisible = filterGamesForViewer(allGames, [], {
+        id: "music-teacher",
+        isAdmin: false,
+        isTeacher: true,
+        isStudent: false,
+        allowedGameTypes: ["guitar_studio", "piano_studio"],
+    });
+    assert.equal(
+        musicVisible.every((g) => g.game_type === "guitar_studio" || g.game_type === "piano_studio"),
+        true
+    );
+    assert.ok(musicVisible.some((g) => g.game_type === "guitar_studio"));
+    assert.ok(musicVisible.some((g) => g.game_type === "piano_studio"));
+
+    // Unrestricted teacher (allowedGameTypes: null) sees all games
+    const fullVisible = filterGamesForViewer(allGames, [], {
+        id: "full-teacher",
+        isAdmin: false,
+        isTeacher: true,
+        isStudent: false,
+        allowedGameTypes: null,
+    });
+    assert.equal(fullVisible.length, allGames.length);
+
+    // Admin always sees all games
+    const adminVisible = filterGamesForViewer(allGames, [], {
+        id: "admin-1",
+        isAdmin: true,
+        isTeacher: false,
+        isStudent: false,
+        allowedGameTypes: null,
+    });
+    assert.equal(adminVisible.length, allGames.length);
+});

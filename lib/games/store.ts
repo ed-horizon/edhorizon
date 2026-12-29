@@ -286,30 +286,54 @@ export async function setUserFeatureAccess(input: {
     user_id: string;
     role_scope: "teacher" | "student";
     enabled: boolean;
+    allowed_game_types?: GameType[] | null;
     granted_by: string;
 }): Promise<GameFeatureAccessRow> {
     const now = new Date().toISOString();
-    const row: GameFeatureAccessRow = {
-        user_id: input.user_id,
-        role_scope: input.role_scope,
-        enabled: input.enabled,
-        granted_by: input.granted_by,
-        updated_at: now,
-    };
+    const hasExplicitAllowedTypes = input.allowed_game_types !== undefined;
 
     if (await hasSupabaseGameTables()) {
         const admin = createAdminClient();
+        const payload: Record<string, unknown> = {
+            user_id: input.user_id,
+            role_scope: input.role_scope,
+            enabled: input.enabled,
+            granted_by: input.granted_by,
+            updated_at: now,
+        };
+        if (hasExplicitAllowedTypes) {
+            payload.allowed_game_types = input.allowed_game_types;
+        }
         const { data, error } = await admin
             .from("game_feature_access")
-            .upsert(row, { onConflict: "user_id" })
+            .upsert(payload, { onConflict: "user_id" })
             .select("*")
             .single();
-        if (error) throw new Error(error.message);
+        if (error) {
+            if (
+                hasExplicitAllowedTypes &&
+                error.message.toLowerCase().includes("allowed_game_types")
+            ) {
+                throw new Error(
+                    "Database migration required: run supabase/migrations/20261229120000_teacher_allowed_game_types.sql in Supabase SQL Editor."
+                );
+            }
+            throw new Error(error.message);
+        }
         return data as GameFeatureAccessRow;
     }
 
     const store = readLocalStore();
     const idx = store.access.findIndex((a) => a.user_id === input.user_id);
+    const existingAllowed = idx >= 0 ? store.access[idx].allowed_game_types ?? null : null;
+    const row: GameFeatureAccessRow = {
+        user_id: input.user_id,
+        role_scope: input.role_scope,
+        enabled: input.enabled,
+        allowed_game_types: hasExplicitAllowedTypes ? input.allowed_game_types : existingAllowed,
+        granted_by: input.granted_by,
+        updated_at: now,
+    };
     if (idx >= 0) store.access[idx] = row;
     else store.access.push(row);
     writeLocalStore(store);

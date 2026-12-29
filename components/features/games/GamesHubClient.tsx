@@ -51,6 +51,7 @@ interface GamesHubClientProps {
         isAdmin: boolean;
         isTeacher: boolean;
         isStudent: boolean;
+        allowedGameTypes?: GameType[] | null;
     };
     initialGames: LearningGame[];
     initialAssignments: GameAssignment[];
@@ -184,6 +185,14 @@ export function GamesHubClient({
               ? allMyCreatedGames.length
               : allTeacherCreatedGames.length;
 
+    const availableGameTypes =
+        !viewer.isAdmin && viewer.isTeacher && Array.isArray(viewer.allowedGameTypes)
+            ? GAME_TYPES_LIST.filter((m) => viewer.allowedGameTypes!.includes(m.type))
+            : GAME_TYPES_LIST;
+    const defaultBuilderType: GameType =
+        filterType !== "all"
+            ? filterType
+            : availableGameTypes[0]?.type ?? "balloon_pop";
     const totalStars = sessions.reduce((sum, s) => sum + (s.stars ?? 0), 0);
     const enabledTeachersCount = teachers.filter((t) => t.enabled).length;
 
@@ -526,7 +535,7 @@ export function GamesHubClient({
                                 >
                                     All ({showStudentView ? games.length : activeStudioTotalCount})
                                 </button>
-                                {GAME_TYPES_LIST.map((item) => (
+                                {availableGameTypes.map((item) => (
                                     <button
                                         key={item.type}
                                         type="button"
@@ -846,7 +855,8 @@ export function GamesHubClient({
             {builderOpen && (
                 <GameBuilderModal
                     initialGame={editingGame}
-                    defaultType={filterType === "all" ? "balloon_pop" : filterType}
+                    defaultType={defaultBuilderType}
+                    allowedGameTypes={viewer.isAdmin ? null : viewer.allowedGameTypes ?? null}
                     forceCopy={builderForceCopy}
                     onClose={() => {
                         setBuilderOpen(false);

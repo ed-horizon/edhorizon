@@ -3,7 +3,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCachedProfile, getCachedUser } from "@/lib/auth-cache";
 import { getUserFeatureAccess, listFeatureAccess } from "./store";
-import type { AccessUserSummary } from "./types";
+import type { AccessUserSummary, GameType } from "./types";
 
 export const ADMIN_ROLES = ["super_admin", "admin"] as const;
 export const TEACHER_ROLES = ["teacher"] as const;
@@ -18,6 +18,8 @@ export interface GamesViewer {
     isTeacher: boolean;
     isStudent: boolean;
     hasGamesAccess: boolean;
+    /** null = all game types allowed; array = restricted to those specific game types */
+    allowedGameTypes: GameType[] | null;
 }
 
 const ASSIGNED_TEACHER_COLUMNS = [
@@ -85,11 +87,16 @@ export async function getGamesViewer(): Promise<GamesViewer | null> {
     const isStudent = (STUDENT_ROLES as readonly string[]).includes(role);
 
     let hasGamesAccess = false;
+    let allowedGameTypes: GameType[] | null = null;
     if (isAdmin) {
         hasGamesAccess = true;
+        allowedGameTypes = null;
     } else if (isTeacher) {
         const accessRow = await getUserFeatureAccess(user.id);
         hasGamesAccess = Boolean(accessRow?.role_scope === "teacher" && accessRow.enabled);
+        allowedGameTypes = Array.isArray(accessRow?.allowed_game_types)
+            ? accessRow.allowed_game_types
+            : null;
     } else if (isStudent) {
         // Students automatically inherit Games access when any of their teachers is enabled
         hasGamesAccess = await studentHasEnabledTeacher(user.id);
@@ -104,6 +111,7 @@ export async function getGamesViewer(): Promise<GamesViewer | null> {
         isTeacher,
         isStudent,
         hasGamesAccess,
+        allowedGameTypes,
     };
 }
 
@@ -137,7 +145,15 @@ export async function getAccessDirectory(viewer: GamesViewer): Promise<{
     const teacherAccessMap = new Map(
         accessRows
             .filter((row) => row.role_scope === "teacher")
-            .map((row) => [row.user_id, row.enabled])
+            .map((row) => [
+                row.user_id,
+                {
+                    enabled: row.enabled,
+                    allowed_game_types: Array.isArray(row.allowed_game_types)
+                        ? row.allowed_game_types
+                        : null,
+                },
+            ])
     );
 
     let teachers: AccessUserSummary[] = [];
@@ -148,13 +164,17 @@ export async function getAccessDirectory(viewer: GamesViewer): Promise<{
             .eq("role", "teacher")
             .order("full_name", { ascending: true });
 
-        teachers = (teacherProfiles ?? []).map((p) => ({
-            id: p.id,
-            full_name: p.full_name || p.email?.split("@")[0] || "Teacher",
-            email: p.email || "",
-            role: p.role,
-            enabled: teacherAccessMap.get(p.id) ?? false,
-        }));
+        teachers = (teacherProfiles ?? []).map((p) => {
+            const access = teacherAccessMap.get(p.id);
+            return {
+                id: p.id,
+                full_name: p.full_name || p.email?.split("@")[0] || "Teacher",
+                email: p.email || "",
+                role: p.role,
+                enabled: access?.enabled ?? false,
+                allowed_game_types: access?.allowed_game_types ?? null,
+            };
+        });
     }
 
     const visibleStudentIds = await getVisibleStudentIdsForTeacher(viewer);
