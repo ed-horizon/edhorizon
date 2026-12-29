@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { format } from "date-fns";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { parseStudentIdAndMobile } from "@/lib/utils";
 import { ReceiptToolbar } from "./ReceiptToolbar";
 
 interface PaymentReceiptProps {
@@ -48,7 +49,7 @@ export default async function PaymentReceiptPage({ params }: PaymentReceiptProps
         .from('payments')
         .select(`
             *,
-            student:profiles!student_id(full_name, email, student_details:student_details!student_details_id_fkey(grade_level))
+            student:profiles!student_id(full_name, email, student_details:student_details!student_details_id_fkey(grade_level, custom_student_id))
         `)
         .eq('id', id)
         .single();
@@ -101,12 +102,27 @@ export default async function PaymentReceiptPage({ params }: PaymentReceiptProps
         courseName = classes?.[0]?.title || "Tuition";
     }
 
-    const studentName = payment.student?.full_name || "Student";
+    const studentName = payment.student_name || payment.student?.full_name || "Student";
     const studentDetails = Array.isArray(payment.student?.student_details)
         ? payment.student?.student_details[0]
         : payment.student?.student_details;
+    const studentRegisterId = payment.student_register_id || parseStudentIdAndMobile(studentDetails?.custom_student_id).studentId.trim();
     const gradeLevel = studentDetails?.grade_level || "Academy Student";
     const amountWords = numberToWords(Number(payment.amount));
+    const paymentMethodLabel = (() => {
+        switch (payment.payment_method) {
+            case 'razorpay':
+                return 'Razorpay Online';
+            case 'upi_qr':
+                return 'UPI QR Payment';
+            case 'bank_transfer':
+                return 'Direct Bank Transfer';
+            case 'cash':
+                return 'Cash Payment';
+            default:
+                return 'Other / UPI';
+        }
+    })();
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 py-10 px-4">
@@ -151,6 +167,11 @@ export default async function PaymentReceiptPage({ params }: PaymentReceiptProps
                             <span className="text-zinc-500 uppercase tracking-widest text-[10px] font-bold min-w-[140px]">Received From:</span>
                             <span className="flex-1 text-base font-serif italic text-zinc-900 font-bold border-none bg-transparent pl-1 md:pl-2">
                                 {studentName}
+                                {studentRegisterId && (
+                                    <span className="ml-2 not-italic font-mono text-xs text-indigo-700 font-bold">
+                                        ({studentRegisterId})
+                                    </span>
+                                )}
                             </span>
                         </div>
 
@@ -167,6 +188,15 @@ export default async function PaymentReceiptPage({ params }: PaymentReceiptProps
                                 {amountWords}
                             </span>
                         </div>
+
+                        {payment.notes && (
+                            <div className="flex flex-col md:flex-row md:items-end gap-2 pb-1 border-b border-dotted border-zinc-400">
+                                <span className="text-zinc-500 uppercase tracking-widest text-[10px] font-bold min-w-[140px]">Notes:</span>
+                                <span className="flex-1 text-xs text-zinc-700 font-medium border-none bg-transparent pl-1 md:pl-2">
+                                    {payment.notes}
+                                </span>
+                            </div>
+                        )}
                     </div>
 
                     {/* Payment Box & Details */}
@@ -183,7 +213,7 @@ export default async function PaymentReceiptPage({ params }: PaymentReceiptProps
                         <div className="text-zinc-700 text-xs font-semibold">
                             <span className="text-zinc-400 uppercase tracking-widest text-[9px] block mb-0.5">Paid Via</span>
                             <span className="text-zinc-900 font-bold uppercase tracking-wider">
-                                {payment.payment_method === 'razorpay' ? 'Razorpay Online' : 'UPI QR Payment'}
+                                {paymentMethodLabel}
                             </span>
                             {payment.transaction_id && (
                                 <span className="block text-[10px] text-zinc-500 font-mono mt-0.5">
