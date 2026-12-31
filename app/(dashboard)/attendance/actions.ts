@@ -409,41 +409,71 @@ export async function getLiveClasses() {
     ]);
     if (!user) return [];
 
-    let query = supabase
-        .from('live_classes')
-        .select(`
-            *,
-            teacher:profiles!teacher_id(
-                full_name,
-                staff_details(status)
-            ),
-            module:modules(title),
-            course:courses(title)
-        `);
+    const fetchPage = (from: number, to: number) => {
+        let query = supabase
+            .from('live_classes')
+            .select(`
+                *,
+                teacher:profiles!teacher_id(
+                    full_name,
+                    staff_details(status)
+                ),
+                module:modules(title),
+                course:courses(title)
+            `);
 
-    // If teacher, only show their sessions. If student, only show their sessions.
-    if (profile?.role === 'teacher') {
-        query = query.eq('teacher_id', user.id);
-    } else if (profile?.role === 'student') {
-        query = query.eq('student_id', user.id);
+        // If teacher, only show their sessions. If student, only show their sessions.
+        if (profile?.role === 'teacher') {
+            query = query.eq('teacher_id', user.id);
+        } else if (profile?.role === 'student') {
+            query = query.eq('student_id', user.id);
+        }
+
+        return query
+            .order('scheduled_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to);
+    };
+
+    type LiveClassRow = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data']>[number];
+    const PAGE_SIZE = 1000;
+    const data: LiveClassRow[] = [];
+
+    for (let from = 0; ; from += PAGE_SIZE) {
+        const { data: pageData, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+        if (error) throw error;
+        if (!pageData || pageData.length === 0) break;
+        data.push(...pageData);
+        if (pageData.length < PAGE_SIZE) break;
     }
 
-    const { data, error } = await query.order('scheduled_at', { ascending: true });
-    if (error) throw error;
-
-    // Fetch students separately for these classes to avoid PostgREST relationship issues
-    const studentIds = data.map(c => c.student_id).filter(Boolean);
+    // Fetch students separately (deduplicated & chunked to stay well under PostgREST URL limits)
+    const studentIds = Array.from(new Set(data.map(c => c.student_id).filter((id): id is string => Boolean(id))));
     if (studentIds.length > 0) {
-        const { data: students } = await supabase
-            .from('profiles')
-            .select(`
-                id, 
-                full_name,
-                student_details!student_details_id_fkey (status)
-            `)
-            .in('id', studentIds);
-        
-        const studentMap = Object.fromEntries(students?.map(s => [s.id, s]) || []);
+        const fetchStudentsChunk = (chunk: string[]) =>
+            supabase
+                .from('profiles')
+                .select(`
+                    id, 
+                    full_name,
+                    student_details!student_details_id_fkey (status)
+                `)
+                .in('id', chunk);
+
+        type StudentRow = NonNullable<Awaited<ReturnType<typeof fetchStudentsChunk>>['data']>[number];
+        const studentMap: Record<string, StudentRow> = {};
+        const CHUNK_SIZE = 200;
+        const chunks: string[][] = [];
+        for (let i = 0; i < studentIds.length; i += CHUNK_SIZE) {
+            chunks.push(studentIds.slice(i, i + CHUNK_SIZE));
+        }
+
+        const chunkResults = await Promise.all(chunks.map(chunk => fetchStudentsChunk(chunk)));
+        for (const { data: students } of chunkResults) {
+            for (const s of students || []) {
+                studentMap[s.id] = s;
+            }
+        }
         
         const filtered = data.map(c => ({
             ...c,
