@@ -14,6 +14,7 @@ import { cn, formatInIST, formatDateTimeInZone, getIstDateTimeParts } from "@/li
 import { CreateLiveClassDialog } from "@/components/features/teacher/CreateLiveClassDialog";
 import { ManageSchedulesDialog } from "@/components/features/teacher/ManageSchedulesDialog";
 import { PostClassLogModal } from "@/components/features/teacher/PostClassLogModal";
+import { CancelClassAlertButton } from "@/components/features/hr/CancelClassAlertButton";
 import { Button } from "@/components/ui/button";
 import { HRLeavesQueue } from "@/components/features/hr/HRLeavesQueue";
 
@@ -216,6 +217,11 @@ export default async function HRDashboard() {
                                                         Log Session
                                                     </Button>
                                                 }
+                                            />
+                                            <CancelClassAlertButton
+                                                classId={c.id}
+                                                studentName={studentName || 'Student'}
+                                                className="h-8 rounded-lg text-[10px] px-3"
                                             />
                                         </div>
                                     </div>

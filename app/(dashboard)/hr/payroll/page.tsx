@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { getIstDateTimeParts, getIstMonthUtcBounds, formatDateTimeInZone, IST_TIMEZONE } from "@/lib/utils";
+import { countVerifiedStudentNoShowsByTeacher, type StudentNoShowClassRecord } from "@/lib/student-no-shows";
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -69,6 +70,20 @@ export default async function PayrollManagement() {
         .gte('scheduled_at', startOfMonth)
         .lt('scheduled_at', startOfNextMonth);
 
+    // Fetch strictly HR-verified completed student no-shows for the current IST month
+    const { data: verifiedNoShowClasses } = await supabase
+        .from('live_classes')
+        .select('id, teacher_id, status, verification_status, student_attendance!inner(status)')
+        .eq('status', 'completed')
+        .eq('verification_status', 'verified')
+        .eq('student_attendance.status', 'absent')
+        .gte('scheduled_at', startOfMonth)
+        .lt('scheduled_at', startOfNextMonth);
+
+    const studentNoShowsCount = countVerifiedStudentNoShowsByTeacher(
+        verifiedNoShowClasses as StudentNoShowClassRecord[] | null
+    );
+
     // Fetch all student details to get custom tutor hourly rates
     const { data: studentDetailsData } = await supabase
         .from('student_details')
@@ -109,7 +124,8 @@ export default async function PayrollManagement() {
             ...t,
             classes_taken: stats.count,
             hours_taken: stats.hours,
-            total_payout: payout
+            total_payout: payout,
+            student_no_shows: studentNoShowsCount[t.id] || 0
         };
     }).filter(t => {
         const isInactive = (t.status || '').toLowerCase() === 'inactive';
@@ -214,7 +230,14 @@ export default async function PayrollManagement() {
                                                 </div>
                                                 <div>
                                                     <p className="font-bold text-foreground">{t.full_name}</p>
-                                                    <p className="text-[9px] text-muted-foreground font-semibold mt-0.5">{t.email}</p>
+                                                    <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                                        <p className="text-[9px] text-muted-foreground font-semibold">{t.email}</p>
+                                                        {t.student_no_shows > 0 && (
+                                                            <Badge className="bg-amber-500/10 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400 border border-amber-500/25 text-[8px] font-black px-1.5 py-0.2 rounded-full">
+                                                                Student No-Shows: {t.student_no_shows}
+                                                            </Badge>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </td>
                                             <td className="px-6 py-5 text-center">

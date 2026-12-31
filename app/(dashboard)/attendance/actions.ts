@@ -661,7 +661,7 @@ export async function cancelLiveClass(classId: string) {
             .eq('id', user.id)
             .single();
 
-        const allowedRoles = ['admin', 'super_admin', 'operations', 'teacher'];
+        const allowedRoles = ['admin', 'super_admin', 'hr', 'operations', 'teacher'];
         if (!allowedRoles.includes(profile?.role || '')) {
             return { success: false, error: "Unauthorized to cancel class sessions" };
         }
