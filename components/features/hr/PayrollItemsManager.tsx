@@ -219,6 +219,11 @@ export function PayrollItemsManager({ initialItems, runId, runStatus }: PayrollI
                                                                 Late Joinings: {item.lateJoinings}
                                                             </Badge>
                                                         )}
+                                                        {item.studentNoShows > 0 && (
+                                                            <Badge className="bg-amber-500/10 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400 border border-amber-500/25 text-[8px] font-black px-1.5 py-0.2 rounded-full">
+                                                                Student No-Shows: {item.studentNoShows}
+                                                            </Badge>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </td>

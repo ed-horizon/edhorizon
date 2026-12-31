@@ -20,6 +20,7 @@ import {
 } from "@/app/(dashboard)/attendance/actions";
 import { StudentClassMonitor } from "@/components/features/operations/StudentClassMonitor";
 import { PostClassLogModal } from "@/components/features/teacher/PostClassLogModal";
+import { CancelClassAlertButton } from "@/components/features/hr/CancelClassAlertButton";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
@@ -562,17 +563,28 @@ export default function SuperAdminDashboardClient({
                                                 {c.title} • Scheduled: {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')} ({c.status})
                                             </p>
                                         </div>
-                                        <PostClassLogModal
-                                            classId={c.id}
-                                            studentId={c.student_id || c.student?.id || ""}
-                                            studentName={c.student?.full_name || 'Student'}
-                                            onSuccess={() => loadOperationalData()}
-                                            trigger={
-                                                <Button size="sm" className="h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase px-3 shrink-0">
-                                                    Log Session
-                                                </Button>
-                                            }
-                                        />
+                                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                            <PostClassLogModal
+                                                classId={c.id}
+                                                studentId={c.student_id || c.student?.id || ""}
+                                                studentName={c.student?.full_name || 'Student'}
+                                                onSuccess={() => loadOperationalData()}
+                                                trigger={
+                                                    <Button size="sm" className="h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase px-3 shrink-0">
+                                                        Log Session
+                                                    </Button>
+                                                }
+                                            />
+                                            <CancelClassAlertButton
+                                                classId={c.id}
+                                                studentName={c.student?.full_name || 'Student'}
+                                                className="h-8 rounded-lg text-[10px] px-3"
+                                                onCancelled={(cancelledId) => {
+                                                    setClasses(prev => prev.map(item => item.id === cancelledId ? { ...item, status: 'cancelled' } : item));
+                                                    loadOperationalData();
+                                                }}
+                                            />
+                                        </div>
                                     </div>
                                 ))}
                             </CardContent>
