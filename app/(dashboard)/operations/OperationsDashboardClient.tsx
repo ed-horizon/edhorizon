@@ -26,6 +26,7 @@ import { getLeads, updateLead } from "@/app/(dashboard)/sales/actions";
 import { CreateLiveClassDialog } from "@/components/features/teacher/CreateLiveClassDialog";
 import { ManageSchedulesDialog } from "@/components/features/teacher/ManageSchedulesDialog";
 import { PostClassLogModal } from "@/components/features/teacher/PostClassLogModal";
+import { CancelClassAlertButton } from "@/components/features/hr/CancelClassAlertButton";
 import { SessionLogsHistory } from "@/components/features/hr/SessionLogsHistory";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
@@ -685,12 +686,61 @@ export default function OperationsDashboardClient({
                         </div>
                     </div>
 
+                    {/* PROMINENT FORGOT ATTENDANCE ALERT BANNER (24h+ EXPIRED) */}
+                    {classesNotMarked.length > 0 && (
+                        <div className="bg-rose-50 dark:bg-rose-950/20 border-2 border-rose-500/35 rounded-2xl p-5 flex items-start gap-4">
+                            <AlertCircle className="text-rose-600 shrink-0 mt-0.5" size={24} />
+                            <div className="space-y-2 flex-1">
+                                <span className="text-[10px] font-black uppercase text-rose-600 tracking-widest block">
+                                    Forgot Attendance Alert — 24h+ Expired ({classesNotMarked.length})
+                                </span>
+                                <h4 className="font-bold text-sm text-indigo-950 dark:text-rose-100">
+                                    Attendance logs are missing for {classesNotMarked.length} past scheduled classes:
+                                </h4>
+                                <div className="space-y-2 pt-2">
+                                    {classesNotMarked.map(c => (
+                                        <div key={c.id} className="text-xs text-muted-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-rose-500/10 pt-2">
+                                            <span>
+                                                <span className="font-bold text-foreground">{c.teacher?.full_name || 'N/A'}</span> forgot to log attendance for student <span className="font-bold text-foreground">{c.student?.full_name || 'Student'}</span> ({c.title}).
+                                            </span>
+                                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                                <span className="text-[10px] bg-rose-100 dark:bg-rose-950 px-2 py-1 rounded font-bold text-rose-800 dark:text-rose-200">
+                                                    Scheduled: {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')}
+                                                </span>
+                                                <PostClassLogModal
+                                                    classId={c.id}
+                                                    studentId={c.student_id || c.student?.id || ""}
+                                                    studentName={c.student?.full_name || 'Student'}
+                                                    onSuccess={() => loadData()}
+                                                    trigger={
+                                                        <Button size="sm" className="h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase px-3 shadow-none shrink-0">
+                                                            Log Session
+                                                        </Button>
+                                                    }
+                                                />
+                                                <CancelClassAlertButton
+                                                    classId={c.id}
+                                                    studentName={c.student?.full_name || 'Student'}
+                                                    className="h-8 rounded-lg text-[10px] px-3"
+                                                    onCancelled={(cancelledId) => {
+                                                        setClasses(prev => prev.map(item => item.id === cancelledId ? { ...item, status: 'cancelled' } : item));
+                                                        loadData();
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
                         
                         {/* Left Column */}
                         <div className="space-y-6">
                             {/* OPERATIONS CONTROL & QUALITY DESK */}
-                            {(lateTutorAlerts.length > 0 || classesNotMarked.length > 0 || feeReminderAlerts.length > 0) && (
+                            {(lateTutorAlerts.length > 0 || feeReminderAlerts.length > 0) && (
                                 <Card className="rounded-[2.5rem] border-2 border-rose-500/20 dark:border-rose-950/40 shadow-xl overflow-hidden bg-card relative">
                                     <div className="absolute right-6 top-6 animate-ping h-2.5 w-2.5 rounded-full bg-rose-500" />
                                     <CardHeader className="bg-rose-50/50 dark:bg-rose-950/10 border-b border-border/10 p-6">
@@ -725,40 +775,6 @@ export default function OperationsDashboardClient({
                                                                     <span>Join Meeting</span>
                                                                 </Button>
                                                             </a>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        {/* 2. FORGOT ATTENDANCE ALERTS (24h+) */}
-                                        {classesNotMarked.length > 0 && (
-                                            <div className="space-y-2.5">
-                                                <span className="block text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                                                    ⏰ Forgot Attendance Alert — 24h+ Expired ({classesNotMarked.length})
-                                                </span>
-                                                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                                                    {classesNotMarked.map(c => (
-                                                        <div key={c.id} className="p-3 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/30 rounded-xl text-xs flex justify-between items-center gap-4">
-                                                            <div>
-                                                                <p className="font-bold text-rose-950 dark:text-rose-200">
-                                                                    {c.teacher?.full_name || 'N/A'} — {c.student?.full_name || 'Student'}
-                                                                </p>
-                                                                <p className="text-[10px] text-rose-700/80 dark:text-rose-400 mt-0.5">
-                                                                    {c.title} • Scheduled: {formatDateTimeInZone(c.scheduled_at, 'MMM dd, hh:mm a')} ({c.status})
-                                                                </p>
-                                                            </div>
-                                                            <PostClassLogModal
-                                                                classId={c.id}
-                                                                studentId={c.student_id || c.student?.id || ""}
-                                                                studentName={c.student?.full_name || 'Student'}
-                                                                onSuccess={() => loadData()}
-                                                                trigger={
-                                                                    <Button size="sm" className="h-7 text-[9px] font-bold uppercase tracking-wider bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shrink-0">
-                                                                        Log Session
-                                                                    </Button>
-                                                                }
-                                                            />
                                                         </div>
                                                     ))}
                                                 </div>

@@ -7,6 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { PayrollItemsManager } from "@/components/features/hr/PayrollItemsManager";
 import { getIstMonthUtcBounds } from "@/lib/utils";
+import { countVerifiedStudentNoShowsByTeacher, type StudentNoShowClassRecord } from "@/lib/student-no-shows";
 
 type StaffDetails = {
     hourly_rate?: number | null;
@@ -85,6 +86,21 @@ export default async function PayrollRunDetails({ params }: { params: { id: stri
             lateJoiningsCount[lc.teacher_id] = (lateJoiningsCount[lc.teacher_id] || 0) + 1;
         }
     });
+
+    // Fetch strictly HR-verified completed student no-shows for this run's IST month
+    // (!inner avoids PostgREST 1,000-row cap on busy months)
+    const { data: verifiedNoShowClasses } = await supabase
+        .from('live_classes')
+        .select('id, teacher_id, status, verification_status, student_attendance!inner(status)')
+        .eq('status', 'completed')
+        .eq('verification_status', 'verified')
+        .eq('student_attendance.status', 'absent')
+        .gte('scheduled_at', startOfMonth)
+        .lt('scheduled_at', startOfNextMonth);
+
+    const studentNoShowsCount = countVerifiedStudentNoShowsByTeacher(
+        verifiedNoShowClasses as StudentNoShowClassRecord[] | null
+    );
 
     // 3. Fetch custom tutor hourly rates from student details
     const { data: studentDetailsData } = await supabase
@@ -250,6 +266,7 @@ export default async function PayrollRunDetails({ params }: { params: { id: stri
         const profile = Array.isArray(item.profile) ? item.profile[0] : item.profile;
         const teacherId = profile?.id;
         const lateCount = teacherId ? (lateJoiningsCount[teacherId] || 0) : 0;
+        const noShowCount = teacherId ? (studentNoShowsCount[teacherId] || 0) : 0;
         return {
             ...item,
             profile: profile || {
@@ -259,7 +276,8 @@ export default async function PayrollRunDetails({ params }: { params: { id: stri
                 role: "former_staff",
                 staff_details: null
             },
-            lateJoinings: lateCount
+            lateJoinings: lateCount,
+            studentNoShows: noShowCount
         };
     }).filter((item) => {
         const profile = item.profile as TeacherProfile;
